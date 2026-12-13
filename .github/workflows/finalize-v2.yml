@@ -126,7 +126,7 @@ jobs:
           curl -fsS --max-time 5 http://127.0.0.1:3100/health >/dev/null
           NODE_ENV=production node runtime-hardening.mjs
           timeout 90s env PORT=3100 node security-smoke-test.mjs
-          timeout 90s env PORT=3100 node smoke-test.mjs
+          timeout 90s env PORT=3100 DB_PATH="$DB_PATH" node smoke-test.mjs
           export HARDENING_PORT=3101
           export DB_PATH="$RUNNER_TEMP/wethaq-hardening.sqlite"
           rm -f "$DB_PATH" "$RUNNER_TEMP/wethaq-hardening.log"
@@ -268,7 +268,11 @@ jobs:
           npm install --no-audit --no-fund
           DB_FILE="$RUNNER_TEMP/wethaq-production-smoke.db"
           LOG_FILE="$RUNNER_TEMP/wethaq-production-backend.log"
-          PORT=3100 DB_PATH="$DB_FILE" JWT_SECRET="$(openssl rand -hex 32)" OWNER_WETHAQ_ID='Hatem_Hussin_Al_Haj_Ramadan1995' npm start > "$LOG_FILE" 2>&1 &
+          export PORT=3100
+          export DB_PATH="$DB_FILE"
+          export JWT_SECRET="$(openssl rand -hex 32)"
+          export OWNER_WETHAQ_ID='Hatem_Hussin_Al_Haj_Ramadan1995'
+          npm start > "$LOG_FILE" 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           for i in {1..60}; do
