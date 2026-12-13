@@ -109,7 +109,7 @@ function recordFounderSecurityAttempt(actorId,actorRole,actionType,req,targetId)
   db.prepare('INSERT INTO user_action_notifications(target_user_id,actor_user_id,action_type,title,body) VALUES(?,?,?,?,?)').run(actor,null,'founder_protection_warning','تنبيه حماية المؤسس','تم تسجيل محاولة استهداف صلاحية المؤسس. إعادة المحاولة ستؤدي إلى مراجعة/تجريد الصلاحية الإدارية وفق سياسة الحماية.');
   return {count,escalated:false};
 }
-app.get('/m/api/me/actions',auth,(req,res)=>{
+app.get('/api/me/actions',auth,(req,res)=>{
   const limit=Math.min(100,Math.max(1,Number(req.query.limit||50)));
   const pending=String(req.query?.pending||'')==='1';
   const rows=db.prepare(`SELECT a.id,a.action_type,a.title,a.body,a.created_at,a.read_at,
