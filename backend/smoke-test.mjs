@@ -1,3 +1,7 @@
+import crypto from 'node:crypto';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+
 const base = `http://127.0.0.1:${process.env.PORT || 3100}`;
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 const request = async (path, options = {}) => {
@@ -168,7 +172,40 @@ for (const path of ['/api/admin/role', '/api/admin/audit-log', '/api/admin/login
   assert(denied.response.status === 401 || denied.response.status === 403, `normal user reached ${path}`);
 }
 
+// Seed the protected founder identity only in this isolated CI database.
+// Never call the public identity-creation route to create the founder.
+function seedFounderInIsolatedCiDatabase() {
+  const dbPath = String(process.env.DB_PATH || '').trim();
+  const runnerTemp = String(process.env.RUNNER_TEMP || '').trim();
+  if (process.env.CI !== 'true' || !dbPath || !runnerTemp) {
+    throw new Error('founder smoke-test seed requires an isolated GitHub Actions database');
+  }
+  const resolvedDb = path.resolve(dbPath);
+  const resolvedTemp = path.resolve(runnerTemp);
+  const relative = path.relative(resolvedTemp, resolvedDb);
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new Error('refusing to seed founder outside RUNNER_TEMP');
+  }
+  const db = new Database(resolvedDb);
+  try {
+    const existing = db.prepare('SELECT id FROM users WHERE wethaq_id = ?')
+      .get('Hatem_Hussin_Al_Haj_Ramadan1995');
+    if (existing) throw new Error('founder already exists in smoke-test database; refusing to overwrite');
+    const salt = crypto.randomBytes(16);
+    const hash = crypto.scryptSync(founderPersonalCode, salt, 32);
+    const storedHash = `${salt.toString('hex')}:${hash.toString('hex')}`;
+    db.prepare(`
+      INSERT INTO users
+        (wethaq_id, name, birth_year, personal_code_hash, device_key, last_seen)
+      VALUES (?, ?, ?, ?, NULL, ?)
+    `).run('Hatem_Hussin_Al_Haj_Ramadan1995', founderName, founderYear, storedHash, new Date().toISOString());
+  } finally {
+    db.close();
+  }
+}
+
 // Founder bootstrap and admin-code separation.
+seedFounderInIsolatedCiDatabase();
 const founder = await request('/api/identity', { method: 'POST', body: JSON.stringify({ name: founderName, birthYear: founderYear, personalCode: founderPersonalCode, deviceKey: `founder-device-${suffix}` }) });
 assert(founder.response.status === 201 && founder.body.token && founder.body.user?.wethaq_id === 'Hatem_Hussin_Al_Haj_Ramadan1995', 'founder identity bootstrap failed');
 
