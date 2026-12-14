@@ -130,6 +130,9 @@ jobs:
           timeout 90s env PORT="$HARDENING_PORT" node hardening-smoke.mjs
       - name: Build CI APK and AAB
         run: gradle --no-daemon clean test lintCi assembleCi bundleCi --stacktrace --console=plain
+      - name: Print full Android lint report
+        if: failure() && hashFiles('app/build/intermediates/lint_intermediate_text_report/ci/lintReportCi/lint-results-ci.txt') != ''
+        run: cat app/build/intermediates/lint_intermediate_text_report/ci/lintReportCi/lint-results-ci.txt
       - name: Enable KVM for Android 16 emulator
         shell: bash
         run: |
