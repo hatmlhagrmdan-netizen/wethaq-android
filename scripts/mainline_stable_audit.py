@@ -191,10 +191,10 @@ for needle, message in [
     if needle not in workflow:
         errors.append(message)
 
-if "permissions:\\n  contents: read" not in workflow:
+if "permissions:\n  contents: read" not in workflow:
     errors.append("workflow-wide GitHub token permission must be read-only")
 production_section = workflow.split("  production:", 1)[1] if "  production:" in workflow else ""
-if "permissions:\\n      contents: write" not in production_section:
+if "permissions:\n      contents: write" not in production_section:
     errors.append("only the production job may receive contents: write permission")
 
 if re.search(r"secrets\.WETHAQ_(PRODUCTION_KEYSTORE_B64|KEYSTORE_PASSWORD|KEY_ALIAS|KEY_PASSWORD|CERT_SHA256)", workflow):
