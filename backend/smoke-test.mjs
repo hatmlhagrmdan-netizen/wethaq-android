@@ -47,7 +47,8 @@ assert(anonymousSearch.response.status === 401, 'anonymous search must be reject
 const search = await request(`/api/search?q=${encodeURIComponent(`اختبار وثاق ${suffix}`)}`, { headers: { authorization: `Bearer ${newDeviceLogin.body.token}` } });
 assert(search.response.ok && search.body.users?.some(u => u.wethaq_id === a.body.user.wethaq_id), 'public search failed');
 assert(search.body.users.every(u => !Object.prototype.hasOwnProperty.call(u, 'personal_code_hash')), 'private auth material leaked in search');
-assert(search.body.users.every(u => !Object.prototype.hasOwnProperty.call(u, 'birth_year')), 'birth year leaked in public search');
+assert(search.body.users.every(u => !Object.prototype.hasOwnProperty.call(u, 'birth_year')), 'birth year leaked in search');
+assert(search.body.users.every(u => !Object.prototype.hasOwnProperty.call(u, 'avatar_data')), 'avatar bytes leaked in search');
 
 const me = await request('/api/me', { headers: { authorization: `Bearer ${newDeviceLogin.body.token}` } });
 assert(me.response.ok && me.body.user?.wethaq_id === a.body.user.wethaq_id, 'me failed');
@@ -73,6 +74,9 @@ assert(sent.response.status === 201 && sent.body.message?.body === 'رسالة �
 
 const history = await request(`/api/messages/${encodeURIComponent(b.body.user.wethaq_id)}`, { headers: { authorization: `Bearer ${a.body.token}` } });
 assert(history.response.ok && history.body.messages?.some(m => m.id === sent.body.message.id), 'message history failed');
+assert(history.body.hasMore===false&&Number(history.body.nextBefore)===Number(sent.body.message.id),'message pagination metadata incorrect');
+const beforeHistory=await request(`/api/messages/${encodeURIComponent(b.body.user.wethaq_id)}?before=${sent.body.message.id}`,{headers:{authorization:`Bearer ${a.body.token}`}});
+assert(beforeHistory.response.ok&&!beforeHistory.body.messages?.some(m=>m.id===sent.body.message.id),'message before-cursor pagination included the cursor message');
 
 const reverseHistory = await request(`/api/messages/${encodeURIComponent(a.body.user.wethaq_id)}`, { headers: { authorization: `Bearer ${b.body.token}` } });
 assert(reverseHistory.response.ok && reverseHistory.body.messages?.some(m => m.id === sent.body.message.id), 'receiver message history failed');
@@ -226,6 +230,42 @@ assert(founderCode.response.ok && typeof founderCode.body.adminCode === 'string'
 
 const founderAdminLogin = await request('/api/admin/login', { method: 'POST', body: JSON.stringify({ name: founderName, birthYear: founderYear, adminCode: founderCode.body.adminCode }) });
 assert(founderAdminLogin.response.ok && founderAdminLogin.body.role === 'founder' && founderAdminLogin.body.token, 'founder admin login failed');
+
+// Sham Cash integration is manually verified by the founder; CI checks order and entitlement state only.
+const shamCashAdminToken=founderAdminLogin.body.token;
+const planSetup=await request('/api/admin/shamcash/plans',{method:'POST',headers:{authorization:`Bearer ${shamCashAdminToken}`},body:JSON.stringify({plans:[{role:'premium',priceSyp:12500}]})});
+assert(planSetup.response.ok,'founder could not set ShamCash plan amount');
+const availablePlans=await request('/api/payments/shamcash/plans',{headers:{authorization:`Bearer ${a.body.token}`}});
+assert(availablePlans.response.ok&&availablePlans.body.walletAddress&&availablePlans.body.plans?.some(p=>p.role==='premium'&&Number(p.priceSyp)===12500),'ShamCash plan or receiver unavailable');
+const invoice=await request('/api/payments/shamcash/orders',{method:'POST',headers:{authorization:`Bearer ${a.body.token}`},body:JSON.stringify({role:'premium'})});
+assert(invoice.response.status===201&&invoice.body.paymentNote?.startsWith('WTH')&&Number(invoice.body.amountSyp)===12500,'ShamCash invoice creation failed');
+const transferId=String(200000000+(Date.now()%700000000));
+const paymentSubmit=await request(`/api/payments/shamcash/orders/${invoice.body.id}/submit`,{method:'POST',headers:{authorization:`Bearer ${a.body.token}`},body:JSON.stringify({transactionId:transferId})});
+assert(paymentSubmit.response.ok&&paymentSubmit.body.status==='submitted','ShamCash transaction submission failed');
+const orderInbox=await request('/api/admin/shamcash/orders',{headers:{authorization:`Bearer ${shamCashAdminToken}`}});
+assert(orderInbox.response.ok&&orderInbox.body.orders?.some(o=>o.id===invoice.body.id&&o.transactionId===transferId),'founder could not review ShamCash transfer');
+const approvePayment=await request(`/api/admin/shamcash/orders/${invoice.body.id}/decision`,{method:'POST',headers:{authorization:`Bearer ${shamCashAdminToken}`},body:JSON.stringify({decision:'approve'})});
+assert(approvePayment.response.ok&&approvePayment.body.status==='paid','founder ShamCash approval failed');
+const paidOrder=await request(`/api/payments/shamcash/orders/${invoice.body.id}`,{headers:{authorization:`Bearer ${a.body.token}`}});
+assert(paidOrder.response.ok&&paidOrder.body.status==='paid'&&paidOrder.body.claimCode,'approved payment did not issue an admin claim code');
+const secondPaidRead=await request(`/api/payments/shamcash/orders/${invoice.body.id}`,{headers:{authorization:`Bearer ${a.body.token}`}});
+assert(secondPaidRead.response.ok&&secondPaidRead.body.claimCode===paidOrder.body.claimCode,'claim code was lost before explicit acknowledgement');
+const claimAck=await request(`/api/payments/shamcash/orders/${invoice.body.id}/claim`,{method:'POST',headers:{authorization:`Bearer ${a.body.token}`},body:'{}'});
+assert(claimAck.response.ok&&claimAck.body.claimed,'claim code acknowledgement failed');
+const afterClaim=await request(`/api/payments/shamcash/orders/${invoice.body.id}`,{headers:{authorization:`Bearer ${a.body.token}`}});
+assert(afterClaim.response.ok&&!afterClaim.body.claimCodeAvailable,'claimed admin code remained retrievable');
+const paidAdminLogin=await request('/api/admin/login',{method:'POST',body:JSON.stringify({name:`اختبار وثاق ${suffix}`,birthYear:1995,adminCode:paidOrder.body.claimCode})});
+assert(paidAdminLogin.response.ok&&paidAdminLogin.body.role==='premium','ShamCash-approved premium role could not sign in');
+const premiumDirectory=await request('/api/admin/users?q='+encodeURIComponent(`اختبار وثاق ${suffix}`),{headers:{authorization:`Bearer ${paidAdminLogin.body.token}`}});
+assert(premiumDirectory.response.status===403,'premium role accessed the administrative user directory');
+const secondInvoice=await request('/api/payments/shamcash/orders',{method:'POST',headers:{authorization:`Bearer ${b.body.token}`},body:JSON.stringify({role:'premium'})});
+assert(secondInvoice.response.status===201,'second user ShamCash invoice creation failed');
+const reusedTransfer=await request(`/api/payments/shamcash/orders/${secondInvoice.body.id}/submit`,{method:'POST',headers:{authorization:`Bearer ${b.body.token}`},body:JSON.stringify({transactionId:transferId})});
+assert(reusedTransfer.response.status===409&&reusedTransfer.body.error==='transaction_id_already_used','duplicate ShamCash transaction ID was accepted');
+const temporaryBan=await request('/api/admin/rbac/ban',{method:'POST',headers:{authorization:`Bearer ${shamCashAdminToken}`},body:JSON.stringify({wethaqId:b.body.user.wethaq_id,minutes:5,reason:'اختبار إزالة الحظر'})});
+assert(temporaryBan.response.ok,'founder could not set a temporary ban for unban regression');
+const unban=await request('/api/admin/unban',{method:'POST',headers:{authorization:`Bearer ${shamCashAdminToken}`},body:JSON.stringify({wethaqId:b.body.user.wethaq_id})});
+assert(unban.response.ok&&Number(unban.body.removed)===1,'founder unban route did not parse and remove the target ban');
 
 // Complaints must be stored only in the dedicated founder inbox, never as chat messages or contacts.
 const complaintText=`شكوى اختبار مستقلة ${suffix}`;

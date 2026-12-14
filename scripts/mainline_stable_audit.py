@@ -29,6 +29,8 @@ app_lifecycle = read("app/src/main/java/com/wethaq/app/WethaqApp.java")
 admin = read("app/src/main/java/com/wethaq/app/AdminAccessActivity.java")
 public_admin = read("app/src/main/java/com/wethaq/app/PublicAdministrationActivity.java")
 manifest = read("app/src/main/AndroidManifest.xml")
+payment_ui = read("app/src/main/java/com/wethaq/app/ShamCashPaymentActivity.java")
+payment_runtime = read("backend/production-injection.mjsinc")
 
 if "id 'com.android.application' version '8.9.1' apply false" not in root_build:
     errors.append("Android Gradle Plugin 8.9.1 is required for API 36")
@@ -167,6 +169,12 @@ if re.search(r"-----BEGIN (RSA|EC|OPENSSH|PRIVATE) KEY-----", source_text):
 if re.search(r"(?:storePassword|keyPassword)\s+['\"][^'\"]+['\"]", source_text):
     errors.append("hardcoded signing password detected in runtime source")
 
+if "ShamCashPaymentActivity" not in manifest or "ShamCashPaymentActivity" not in payment_ui:
+    errors.append("Sham Cash payment activity or manifest declaration missing")
+if "/api/payments/shamcash/orders/:id/submit" not in payment_runtime or "/api/admin/shamcash/orders/:id/decision" not in payment_runtime:
+    errors.append("Sham Cash user submission or founder decision route missing")
+if re.search(r"WETHAQ_SHAM_CASH_ADDRESS\s*[:=]\s*['\"][a-fA-F0-9]{32}['\"]", server + payment_runtime):
+    errors.append("Sham Cash receiver address must be supplied through server environment, never source literals")
 if "https://wethaq-backend-production.up.railway.app" not in config:
     errors.append("expected HTTPS Wethaq backend endpoint missing from WethaqConfig")
 if 'matches("[A-Za-z0-9_]{3,120}")' not in ui:
