@@ -17,6 +17,7 @@ import android.widget.*;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import org.json.*;
 
 public final class AdminAccessActivity extends Activity {
@@ -45,22 +46,72 @@ public final class AdminAccessActivity extends Activity {
     private void showAdminLogin(){base("🔐 الدخول إلى لوحة المنصب — وَثاق");content.addView(tv("الدخول يتم باسمك الثلاثي وسنة ميلادك ورمز المنصب السري الذي استلمته عند التعيين.",16,Color.WHITE));EditText n=field("الاسم الثلاثي"),y=field("سنة الميلاد"),c=field("الرمز السري للمنصب");y.setInputType(InputType.TYPE_CLASS_NUMBER);c.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);content.addView(n);content.addView(y);content.addView(c);Button l=btn("🔐 دخول لوحة المنصب"),back=btn("رجوع");content.addView(l);content.addView(back);l.setOnClickListener(v->adminLogin(n.getText().toString().trim(),y.getText().toString().trim(),c.getText().toString().trim()));back.setOnClickListener(v->finish());}
     private void adminLogin(String n,String y,String c){if(n.split("\\s+").length<3){toast("اكتب الاسم الثلاثي");return;}try{JSONObject q=new JSONObject();q.put("name",n);q.put("birthYear",Integer.parseInt(y));q.put("adminCode",c);request("POST","/api/admin/login",q.toString(),null,r->{try{JSONObject z=new JSONObject(r);adminToken=z.getString("token");prefs.edit().putString("admin_token",adminToken).putString("admin_role",z.optString("role")).apply();loadRole();}catch(Exception e){toast("بيانات الدخول غير صحيحة");}});}catch(Exception e){toast("سنة الميلاد غير صحيحة");}}
     private void loadRole(){request("GET","/api/admin/role",null,adminToken,r->{try{JSONObject z=new JSONObject(r);currentRole=z.optString("role","");buildCapabilities(z);showPanel(z);}catch(Exception e){prefs.edit().remove("admin_token").remove("admin_role").apply();adminToken="";if(isOwner())founderSession();else showAdminLogin();}});}
-    private void buildCapabilities(JSONObject z){capabilities=z.optJSONObject("capabilities");if(capabilities!=null&&capabilities.length()>0)return;capabilities=new JSONObject();String role=currentRole;boolean founder="founder".equals(role),senior=founder||"executive".equals(role)||"deputy1".equals(role)||"deputy2".equals(role)||"deputy3".equals(role)||"supervisor".equals(role);try{capabilities.put("manageUsers",senior);capabilities.put("banPermanent",founder||"executive".equals(role)||"deputy1".equals(role));capabilities.put("banTemporary",senior);capabilities.put("unban",senior);capabilities.put("warn",senior);capabilities.put("assign",founder||"executive".equals(role)||"deputy1".equals(role)||"deputy2".equals(role)||"deputy3".equals(role));capabilities.put("removeRole",founder||"executive".equals(role)||"deputy1".equals(role)||"deputy2".equals(role)||"deputy3".equals(role));capabilities.put("viewStructure",senior);capabilities.put("viewAudit",founder);}catch(Exception ignored){}}
+    private void buildCapabilities(JSONObject z){
+        capabilities=z.optJSONObject("capabilities");
+        if(capabilities!=null&&capabilities.length()>0)return;
+        capabilities=new JSONObject();String role=currentRole;
+        try{
+            capabilities.put("manageUsers",java.util.Arrays.asList("founder","executive","deputy1","deputy2","deputy3","supervisor","admin_member").contains(role));
+            capabilities.put("banPermanent",java.util.Arrays.asList("founder","executive","deputy1").contains(role));
+            capabilities.put("banTemporary",java.util.Arrays.asList("founder","executive","deputy1","deputy2","deputy3","supervisor","admin_member").contains(role));
+            capabilities.put("unban",java.util.Arrays.asList("founder","executive","deputy1","deputy2","deputy3","supervisor").contains(role));
+            capabilities.put("warn",java.util.Arrays.asList("founder","executive","deputy1","deputy2","deputy3","supervisor","admin_member","premium").contains(role));
+            capabilities.put("assign",java.util.Arrays.asList("founder","executive","deputy1","deputy2","deputy3","supervisor").contains(role));
+            capabilities.put("removeRole",java.util.Arrays.asList("founder","executive","deputy1","deputy2","deputy3").contains(role));
+            capabilities.put("viewStructure",java.util.Arrays.asList("founder","executive","deputy1","deputy2","deputy3","supervisor").contains(role));
+            capabilities.put("viewAudit","founder".equals(role));
+        }catch(Exception ignored){}
+    }
     private boolean can(String key){return capabilities.optBoolean(key,false);}
 
     private void showPanel(JSONObject role){String label=role.optString("label",currentRole);String icon=role.optString("icon","");base(icon+" لوحة "+label+" — وَثاق");String expiry=role.optString("subscriptionExpiresAt","");String status="المنصب: "+icon+" "+label+"\nانتهاء الصلاحية: "+(expiry.isEmpty()?"بلا انتهاء":expiry);content.addView(tv(status,17,Color.WHITE));
-        if(can("manageUsers"))addUserControlCard();
+        if(can("manageUsers"))addUserControlCard();else if(can("warn"))addWarnOnlyCard();
         if(can("assign"))addAssignmentCard(role);
+        if(can("viewAudit"))addShamCashManagementCards();
         if(can("viewStructure")&&!can("viewAudit"))addStructureCard();
         if(can("viewAudit"))addAuditCards();
         Button logout=btn("🚪 خروج من لوحة المنصب");content.addView(logout);logout.setOnClickListener(v->{prefs.edit().remove("admin_token").remove("admin_role").apply();adminToken="";finish();});}
+
+    private void addWarnOnlyCard(){
+        LinearLayout box=card("⚠️ إرسال تنبيه إلى مستخدم");
+        EditText id=field("معرف وَثاق للمستخدم");
+        EditText message=field("نص التنبيه");message.setSingleLine(false);message.setMinHeight(dp(100));
+        Button send=btn("إرسال التنبيه");box.addView(id);box.addView(message);box.addView(send);
+        send.setOnClickListener(v->{
+            String target=id.getText().toString().trim(),body=message.getText().toString().trim();
+            if(target.isEmpty()||body.isEmpty()){toast("أدخل معرف وَثاق ونص التنبيه");return;}
+            try{JSONObject q=new JSONObject().put("wethaqId",target).put("message",body);
+                requestStatus("POST","/api/admin/alert",q.toString(),adminToken,(code,response)->toast(code>=200&&code<300?"تم إرسال التنبيه ✓":"تعذر إرسال التنبيه: "+error(response)));
+            }catch(Exception e){toast("تعذر تجهيز التنبيه");}
+        });
+        content.addView(box);
+    }
 
     private void addUserControlCard(){LinearLayout box=card("🛡 إدارة المستخدمين ضمن نطاق منصبك");targetName=field("الاسم الثلاثي للمستخدم");targetBirth=field("سنة الميلاد");targetBirth.setInputType(InputType.TYPE_CLASS_NUMBER);box.addView(targetName);box.addView(targetBirth);Button find=btn("🔎 بحث واختيار المستخدم");box.addView(find);targetStatus=tv("لم يتم اختيار مستخدم.",15,Color.WHITE);box.addView(targetStatus);
         LinearLayout row1=new LinearLayout(this);row1.setOrientation(LinearLayout.HORIZONTAL);Button temp=btn("حظر مؤقت"),permanent=btn("حظر دائم");temp.setEnabled(can("banTemporary"));permanent.setEnabled(can("banPermanent"));row1.addView(temp,new LinearLayout.LayoutParams(0,dp(64),1));row1.addView(permanent,new LinearLayout.LayoutParams(0,dp(64),1));box.addView(row1);
         LinearLayout row2=new LinearLayout(this);row2.setOrientation(LinearLayout.HORIZONTAL);Button warn=btn("تنبيه"),unban=btn("إزالة حظر");warn.setEnabled(can("warn"));unban.setEnabled(can("unban"));row2.addView(warn,new LinearLayout.LayoutParams(0,dp(64),1));row2.addView(unban,new LinearLayout.LayoutParams(0,dp(64),1));box.addView(row2);
         if(can("removeRole")){Button remove=btn("🗑 إزالة المنصب الإداري");box.addView(remove);remove.setOnClickListener(v->removeTargetRole());}
         find.setOnClickListener(v->findTarget());temp.setOnClickListener(v->temporaryBanDialog());permanent.setOnClickListener(v->banTarget(0));warn.setOnClickListener(v->warnTarget());unban.setOnClickListener(v->unbanTarget());content.addView(box);}
-    private void findTarget(){String q=targetName.getText().toString().trim();if(q.length()<2){toast("أدخل الاسم الثلاثي ثم ابحث");return;}request("GET","/api/admin/users?q="+enc(q),null,adminToken,r->{try{JSONArray a=new JSONObject(r).optJSONArray("users");if(a==null||a.length()==0){selectedUserId="";targetStatus.setText("❌ لم يتم العثور على المستخدم");return;}JSONObject u=a.getJSONObject(0);selectedUserId=u.optString("wethaq_id");targetName.setText(u.optString("name"));targetBirth.setText(u.optString("birth_year"));JSONObject ban=u.optJSONObject("ban");targetStatus.setText("👤 "+u.optString("name")+"\n🆔 "+selectedUserId+"\nالحالة: "+(ban==null?"نشط":"محظور"));}catch(Exception e){toast("تعذر قراءة المستخدم");}});}
+    private void findTarget(){
+        String q=targetName.getText().toString().trim();
+        if(q.length()<2){toast("أدخل الاسم للبحث");return;}
+        requestStatus("GET","/api/admin/users?q="+enc(q),null,adminToken,(code,raw)->{
+            if(code<200||code>=300){toast("تعذر البحث: "+error(raw));return;}
+            try{
+                JSONArray users=new JSONObject(raw).optJSONArray("users");
+                if(users==null||users.length()==0){selectedUserId="";targetStatus.setText("لم يتم العثور على مستخدم.");return;}
+                final ArrayList<JSONObject> candidates=new ArrayList<>();ArrayList<String> labels=new ArrayList<>();
+                for(int i=0;i<users.length();i++){JSONObject u=users.optJSONObject(i);if(u==null)continue;candidates.add(u);labels.add(u.optString("name","مستخدم")+" — "+u.optString("wethaq_id","")+" — "+u.optString("birth_year",""));}
+                if(candidates.isEmpty()){selectedUserId="";targetStatus.setText("لم يتم العثور على مستخدم.");return;}
+                new AlertDialog.Builder(this).setTitle("اختر الحساب المقصود").setItems(labels.toArray(new String[0]),(d,which)->{
+                    JSONObject u=candidates.get(which);selectedUserId=u.optString("wethaq_id");
+                    targetName.setText(u.optString("name"));targetBirth.setText(u.optString("birth_year"));
+                    JSONObject ban=u.optJSONObject("ban");
+                    targetStatus.setText("👤 "+u.optString("name")+"\nمعرف وَثاق: "+selectedUserId+"\nسنة الميلاد: "+u.optString("birth_year")+"\nالحالة: "+(ban==null?"نشط":"محظور"));
+                }).setNegativeButton("إلغاء",null).show();
+            }catch(Exception e){toast("تعذر قراءة نتائج البحث");}
+        });
+    }
     private void temporaryBanDialog(){if(!can("banTemporary")){toast("هذا الإجراء غير متاح لمنصبك");return;}final EditText m=field("مدة الحظر بالدقائق");m.setInputType(InputType.TYPE_CLASS_NUMBER);new AlertDialog.Builder(this).setTitle("حظر مؤقت").setView(m).setPositiveButton("تنفيذ",(d,w)->{try{int minutes=Integer.parseInt(m.getText().toString().trim());if(minutes<=0)throw new NumberFormatException();banTarget(minutes);}catch(Exception e){toast("أدخل مدة صحيحة أكبر من صفر");}}).setNegativeButton("إلغاء",null).show();}
     private void banTarget(int minutes){if(selectedUserId.isEmpty()){toast("اختر المستخدم أولًا");return;}if(minutes==0&&!can("banPermanent")){toast("الحظر الدائم غير متاح لمنصبك");return;}if(minutes>0&&!can("banTemporary")){toast("الحظر المؤقت غير متاح لمنصبك");return;}try{JSONObject q=new JSONObject();q.put("wethaqId",selectedUserId);q.put("minutes",minutes);q.put("reason",minutes>0?"حظر مؤقت بقرار إداري":"حظر دائم بقرار إداري");request("POST","/api/admin/rbac/ban",q.toString(),adminToken,r->{targetStatus.setText("🚫 تم تنفيذ الحظر على "+selectedUserId+(minutes>0?"\nالمدة: "+minutes+" دقيقة":"\nحظر دائم"));toast("تم تنفيذ الحظر ✓");});}catch(Exception e){toast("فشل الحظر");}}
     private void unbanTarget(){if(!can("unban")){toast("إزالة الحظر غير متاحة لمنصبك");return;}if(selectedUserId.isEmpty()){toast("اختر المستخدم أولًا");return;}try{JSONObject q=new JSONObject();q.put("wethaqId",selectedUserId);requestStatus("POST","/api/admin/unban",q.toString(),adminToken,(code,body)->{if(code>=200&&code<300){try{JSONObject o=new JSONObject(body);int removed=o.optInt("removed",1);targetStatus.setText(removed>0?"✅ تمت إزالة الحظر عن "+selectedUserId:"ℹ️ المستخدم غير محظور حاليًا: "+selectedUserId);toast(removed>0?"تمت إزالة الحظر ✓":"لا يوجد حظر لإزالته");}catch(Exception ignored){targetStatus.setText("✅ تمت إزالة الحظر عن "+selectedUserId);toast("تمت إزالة الحظر ✓");}}else{String msg=error(body);targetStatus.setText("❌ فشل إزالة الحظر: "+msg);toast("فشل إزالة الحظر: "+msg);}});}catch(Exception e){toast("فشل إزالة الحظر");}}
@@ -71,7 +122,25 @@ public final class AdminAccessActivity extends Activity {
         Spinner sp=new Spinner(this);java.util.ArrayList<String> labels=new java.util.ArrayList<>(),keys=new java.util.ArrayList<>();labels.add("اختر المنصب");keys.add("");JSONArray allowed=role.optJSONArray("appoints");String[][] all={{"executive","🏛 المدير التنفيذي"},{"deputy1","🥇 النائب الأول"},{"deputy2","🥈 النائب الثاني"},{"deputy3","🥉 النائب الثالث"},{"supervisor","🛡 المشرف"},{"admin_member","👥 عضو الإدارة"},{"premium","⭐ عضو مميز"}};for(String[] x:all){if(allowed!=null&&allowed.toString().contains("\""+x[0]+"\"")){keys.add(x[0]);labels.add(x[1]);}}ArrayAdapter<String> adapter=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,labels){public android.view.View getView(int p,android.view.View v,android.view.ViewGroup g){TextView t=(TextView)super.getView(p,v,g);t.setTextColor(Color.WHITE);t.setGravity(Gravity.END);return t;}public android.view.View getDropDownView(int p,android.view.View v,android.view.ViewGroup g){TextView t=(TextView)super.getDropDownView(p,v,g);t.setTextColor(Color.WHITE);t.setBackgroundColor(Color.DKGRAY);return t;}};sp.setAdapter(adapter);box.addView(sp,new LinearLayout.LayoutParams(-1,dp(62)));sp.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onItemSelected(android.widget.AdapterView<?> p,android.view.View v,int pos,long id){selectedRole=keys.get(pos);}public void onNothingSelected(android.widget.AdapterView<?> p){selectedRole="";}});
         Button confirm=btn("📌 تثبيت التعيين");box.addView(confirm);TextView result=tv("الرقم الشخصي يُرسل إلى الخادم للتحقق فقط ولا يُعرض في السجل. بعد نجاح التعيين سيظهر زر لنسخ رمز المنصب السري.",15,Color.WHITE);box.addView(result);
         verify.setOnClickListener(v->findAssignmentUser(name,birth,personal,selected));confirm.setOnClickListener(v->assign(name,birth,personal,result));content.addView(box);}
-    private void findAssignmentUser(EditText n,EditText b,EditText p,TextView result){String q=n.getText().toString().trim();if(q.length()<2){toast("أدخل الاسم الثلاثي");return;}request("GET","/api/admin/users?q="+enc(q),null,adminToken,r->{try{JSONArray a=new JSONObject(r).optJSONArray("users");if(a==null||a.length()==0){selectedAssignmentId="";result.setText("❌ المستخدم غير موجود");return;}JSONObject u=a.getJSONObject(0);selectedAssignmentId=u.optString("wethaq_id");n.setText(u.optString("name"));b.setText(u.optString("birth_year"));result.setText("✅ تم تحديد المستخدم: "+u.optString("name")+"\n🆔 "+selectedAssignmentId+"\nسيجري التحقق النهائي من الاسم والمواليد والرقم الشخصي على الخادم عند التثبيت.");}catch(Exception e){toast("تعذر التحقق");}});}
+    private void findAssignmentUser(EditText n,EditText b,EditText p,TextView result){
+        String q=n.getText().toString().trim();selectedAssignmentId="";
+        if(q.length()<2){toast("أدخل الاسم للبحث");return;}
+        requestStatus("GET","/api/admin/users?q="+enc(q),null,adminToken,(code,raw)->{
+            if(code<200||code>=300){result.setText("تعذر البحث: "+error(raw));return;}
+            try{
+                JSONArray users=new JSONObject(raw).optJSONArray("users");
+                if(users==null||users.length()==0){result.setText("لم يتم العثور على مستخدم.");return;}
+                final ArrayList<JSONObject> candidates=new ArrayList<>();ArrayList<String> labels=new ArrayList<>();
+                for(int i=0;i<users.length();i++){JSONObject u=users.optJSONObject(i);if(u==null)continue;candidates.add(u);labels.add(u.optString("name","مستخدم")+" — "+u.optString("wethaq_id","")+" — "+u.optString("birth_year",""));}
+                if(candidates.isEmpty()){result.setText("لم يتم العثور على مستخدم.");return;}
+                new AlertDialog.Builder(this).setTitle("حدد المستخدم الذي سيُعيّن").setItems(labels.toArray(new String[0]),(d,which)->{
+                    JSONObject u=candidates.get(which);selectedAssignmentId=u.optString("wethaq_id");
+                    n.setText(u.optString("name"));b.setText(u.optString("birth_year"));
+                    result.setText("✅ تم اختيار: "+u.optString("name")+"\nمعرف وَثاق: "+selectedAssignmentId+"\nيُتحقق من الرقم الشخصي على الخادم عند التثبيت.");
+                }).setNegativeButton("إلغاء",null).show();
+            }catch(Exception e){result.setText("تعذر قراءة نتائج البحث");}
+        });
+    }
     private void assign(EditText n,EditText b,EditText p,TextView result){if(!can("assign")){toast("التعيين غير متاح لمنصبك");return;}if(selectedAssignmentId.isEmpty()||selectedRole.isEmpty()){toast("تحقق من المستخدم واختر المنصب");return;}String code=p.getText().toString().trim();if(!code.matches("\\d{6,12}")){toast("الرقم الشخصي يجب أن يكون 6-12 أرقام");return;}try{JSONObject q=new JSONObject();q.put("wethaqId",selectedAssignmentId);q.put("name",n.getText().toString().trim());q.put("birthYear",Integer.parseInt(b.getText().toString().trim()));q.put("personalCode",code);q.put("role",selectedRole);request("POST","/api/admin/assign",q.toString(),adminToken,r->{try{JSONObject z=new JSONObject(r);String adminCode=z.optString("adminCode");JSONObject u=z.optJSONObject("user");result.setText("✅ تم تثبيت التعيين رسميًا\n👤 "+(u==null?"":u.optString("name"))+"\n🎖 "+localRole(z.optString("role"))+"\n🔐 تم إنشاء رمز المنصب السري — استخدم زر النسخ أدناه.");showAdminCodeDialog(adminCode);}catch(Exception e){toast("فشل قراءة نتيجة التعيين");}});}catch(Exception e){toast("بيانات التعيين غير صحيحة");}}
     private void showAdminCodeDialog(String code){if(code==null||code.isEmpty()){toast("لم يصل رمز المنصب");return;}LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(10),dp(4),dp(10),dp(4));TextView info=tv("رمز المنصب السري\nاحتفظ به ولا تشاركه إلا مع صاحب المنصب.",16,Color.WHITE);info.setGravity(Gravity.CENTER);TextView codeView=tv(code,20,gold());codeView.setGravity(Gravity.CENTER);codeView.setTextIsSelectable(true);box.addView(info);box.addView(codeView,new LinearLayout.LayoutParams(-1,dp(76)));new AlertDialog.Builder(this).setTitle("✅ تم إنشاء رمز المنصب").setView(box).setPositiveButton("📋 نسخ الرمز",(d,w)->copyText("رمز المنصب",code)).setNegativeButton("إغلاق",null).show();}
     private void copyText(String label,String value){try{ClipboardManager cm=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);cm.setPrimaryClip(ClipData.newPlainText(label,value));toast("تم نسخ "+label+" ✓");}catch(Exception e){toast("تعذر نسخ الرمز");}}
@@ -138,7 +207,7 @@ public final class AdminAccessActivity extends Activity {
     private void confirmDeleteHistoryRecord(String path,String title,long id,String details){
         int queryIndex=path.indexOf('?');String endpoint=(queryIndex>=0?path.substring(0,queryIndex):path)+"/"+id;
         new AlertDialog.Builder(this).setTitle("تأكيد حذف السجل")
-            .setMessage("سيُحذف هذا السجل نهائيًا، وستُسجل عملية الحذف نفسها في سجل تدقيق جديد.\\n\\n"+details+"\\n\\nهل تريد المتابعة؟")
+            .setMessage("سيُحذف هذا السجل نهائيًا، وستُسجل عملية الحذف نفسها في سجل تدقيق جديد.\n\n"+details+"\n\nهل تريد المتابعة؟")
             .setPositiveButton("حذف السجل",(d,w)->requestStatus("DELETE",endpoint,null,adminToken,(code,body)->{
                 if(code>=200&&code<300){toast("تم حذف السجل ✓");history(path,title);}else toast("تعذر حذف السجل: "+error(body));
             })).setNegativeButton("إلغاء",null).show();
@@ -172,7 +241,7 @@ public final class AdminAccessActivity extends Activity {
         String status=complaint.optString("status","open");
         String next="resolved".equals(status)?"open":"resolved";
         String action="resolved".equals(status)?"إعادة فتح الشكوى":"تمييز الشكوى بأنها عولجت";
-        String message="من: "+complaint.optString("from_name","مستخدم")+"\\nمعرف وَثاق: "+complaint.optString("from_wethaq_id","")+"\\nالتاريخ: "+complaint.optString("created_at","غير متوفر")+"\\nالحالة: "+("resolved".equals(status)?"تمت المعالجة":"جديدة")+"\\n\\n"+complaint.optString("message","");
+        String message="من: "+complaint.optString("from_name","مستخدم")+"\nمعرف وَثاق: "+complaint.optString("from_wethaq_id","")+"\nالتاريخ: "+complaint.optString("created_at","غير متوفر")+"\nالحالة: "+("resolved".equals(status)?"تمت المعالجة":"جديدة")+"\n\n"+complaint.optString("message","");
         new AlertDialog.Builder(this).setTitle("شكوى رقم "+id).setMessage(message)
             .setPositiveButton(action,(d,w)->requestStatus("POST","/api/admin/complaints/"+id+"/status",complaintStatusBody(next),adminToken,(code,body)->{
                 if(code>=200&&code<300){toast("تم تحديث حالة الشكوى ✓");history("/api/admin/complaints","صندوق شكاوى المؤسس");}else toast("تعذر تحديث الشكوى: "+error(body));
@@ -187,6 +256,96 @@ public final class AdminAccessActivity extends Activity {
                 if(code>=200&&code<300){toast("تم حذف الشكوى ✓");history("/api/admin/complaints","صندوق شكاوى المؤسس");}else toast("تعذر حذف الشكوى: "+error(body));
             })).setNegativeButton("إلغاء",null).show();
     }
+
+    private void addShamCashManagementCards(){
+        LinearLayout box=card("💳 إدارة اشتراكات شام كاش");
+        Button prices=btn("تحديد أسعار المناصب بالليرة السورية"),orders=btn("طلبات الدفع والتحويلات الواردة");
+        box.addView(prices);box.addView(orders);content.addView(box);
+        prices.setOnClickListener(v->showShamCashPlans());orders.setOnClickListener(v->showShamCashOrders());
+    }
+    private void showShamCashPlans(){
+        requestStatus("GET","/api/admin/shamcash/plans",null,adminToken,(code,raw)->{
+            if(code<200||code>=300){toast("تعذر تحميل الأسعار: "+error(raw));return;}
+            try{
+                JSONArray plans=new JSONObject(raw).optJSONArray("plans");
+                if(plans==null||plans.length()==0){toast("لا توجد خطط اشتراك.");return;}
+                LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(12),dp(6),dp(12),dp(6));
+                ArrayList<EditText> amounts=new ArrayList<>();ArrayList<String> roles=new ArrayList<>();
+                for(int i=0;i<plans.length();i++){
+                    JSONObject p=plans.optJSONObject(i);if(p==null)continue;String role=p.optString("role","");
+                    roles.add(role);form.addView(tv(p.optString("label",role),17,Color.WHITE));
+                    EditText price=field("السعر بالليرة السورية — صفر لتعطيل المنصب");price.setInputType(InputType.TYPE_CLASS_NUMBER);
+                    price.setText(String.valueOf(p.optInt("priceSyp",0)));amounts.add(price);form.addView(price);
+                }
+                ScrollView scroll=new ScrollView(this);scroll.addView(form);
+                new AlertDialog.Builder(this).setTitle("أسعار الاشتراكات السنوية · ل.س").setView(scroll)
+                    .setPositiveButton("حفظ الأسعار",(d,w)->{
+                        try{
+                            JSONArray updated=new JSONArray();
+                            for(int i=0;i<roles.size();i++){
+                                String value=amounts.get(i).getText().toString().trim();long amount=Long.parseLong(value.isEmpty()?"0":value);
+                                updated.put(new JSONObject().put("role",roles.get(i)).put("priceSyp",amount));
+                            }
+                            requestStatus("POST","/api/admin/shamcash/plans",new JSONObject().put("plans",updated).toString(),adminToken,(c,b)->toast(c>=200&&c<300?"تم حفظ أسعار الاشتراكات ✓":"تعذر حفظ الأسعار: "+error(b)));
+                        }catch(Exception e){toast("أدخل مبالغ صحيحة بالأرقام");}
+                    }).setNegativeButton("إلغاء",null).show();
+            }catch(Exception e){toast("تعذر قراءة أسعار الاشتراكات");}
+        });
+    }
+    private void showShamCashOrders(){
+        requestStatus("GET","/api/admin/shamcash/orders",null,adminToken,(code,raw)->{
+            if(code<200||code>=300){toast("تعذر تحميل طلبات الدفع: "+error(raw));return;}
+            try{
+                JSONArray orders=new JSONObject(raw).optJSONArray("orders");
+                base("طلبات الدفع عبر شام كاش");
+                Button back=btn("رجوع إلى لوحة المؤسس");content.addView(back);back.setOnClickListener(v->loadRole());
+                LinearLayout list=new LinearLayout(this);list.setOrientation(LinearLayout.VERTICAL);content.addView(list);
+                if(orders==null||orders.length()==0){list.addView(tv("لا توجد طلبات تحويل قيد المراجعة.",16,Color.LTGRAY));return;}
+                for(int i=0;i<orders.length();i++){
+                    JSONObject order=orders.optJSONObject(i);if(order==null)continue;
+                    String state=order.optString("status","");
+                    LinearLayout row=card("submitted".equals(state)?"🟡 طلب تحويل بانتظار المطابقة":"paid".equals(state)?"✅ دفعة معتمدة":"طلب مرفوض");
+                    row.addView(tv(order.optString("userName","مستخدم")+" · "+localRole(order.optString("role","")),16,Color.WHITE));
+                    row.addView(tv(order.optString("amountSyp","0")+" ل.س",17,gold()));
+                    row.addView(tv("رقم الطلب: "+order.optString("id","")+" · الحالة: "+state,13,Color.LTGRAY));
+                    list.addView(row);row.setOnClickListener(v->showShamCashOrderDetails(order));
+                }
+            }catch(Exception e){toast("تعذر قراءة طلبات الدفع");}
+        });
+    }
+    private void showShamCashOrderDetails(JSONObject order){
+        long id=order.optLong("id",0);if(id<1)return;
+        String detail="صاحب الطلب: "+order.optString("userName","مستخدم")
+            +"\nمعرف الحساب: "+order.optString("userWethaqId","")
+            +"\nالمنصب: "+localRole(order.optString("role",""))
+            +"\nالمبلغ: "+order.optString("amountSyp","0")+" ل.س"
+            +"\nملاحظة التحويل: "+order.optString("paymentNote","")
+            +"\nرقم العملية: "+order.optString("transactionId","")
+            +"\nوقت الإرسال: "+order.optString("submittedAt","")
+            +"\n\nافتح تطبيق شام كاش وتحقق يدويًا من وصول التحويل إلى عنوان الاستقبال، ومن تطابق المبلغ وملاحظة التحويل ورقم العملية قبل الاعتماد. لا تعتمد على صورة شاشة فقط.";
+        new AlertDialog.Builder(this).setTitle("مراجعة طلب الدفع #"+id).setMessage(detail)
+            .setPositiveButton("مطابقة واعتماد",(d,w)->new AlertDialog.Builder(this)
+                .setTitle("تأكيد اعتماد التحويل")
+                .setMessage("هل تحققت بنفسك من التحويل في شام كاش؟ سيؤدي الاعتماد إلى تفعيل الاشتراك لمدة سنة.")
+                .setPositiveButton("اعتماد",(x,y)->decideShamCashOrder(id,"approve",""))
+                .setNegativeButton("إلغاء",null).show())
+            .setNeutralButton("رفض الطلب",(d,w)->{
+                EditText reason=field("سبب الرفض");
+                new AlertDialog.Builder(this).setTitle("رفض طلب الدفع").setView(reason)
+                    .setPositiveButton("تأكيد الرفض",(x,y)->decideShamCashOrder(id,"reject",reason.getText().toString().trim()))
+                    .setNegativeButton("إلغاء",null).show();
+            }).setNegativeButton("إغلاق",null).show();
+    }
+    private void decideShamCashOrder(long id,String decision,String reason){
+        try{
+            JSONObject body=new JSONObject().put("decision",decision).put("reason",reason==null?"":reason);
+            requestStatus("POST","/api/admin/shamcash/orders/"+id+"/decision",body.toString(),adminToken,(code,raw)->{
+                if(code>=200&&code<300){toast("تم "+("approve".equals(decision)?"اعتماد":"رفض")+" الطلب ✓");showShamCashOrders();}
+                else toast("تعذر إكمال الإجراء: "+error(raw));
+            });
+        }catch(Exception e){toast("تعذر تجهيز قرار الدفع");}
+    }
+
     private void historyPublic(){request("GET","/api/admin/structure",null,adminToken,r->showText("الهيكل الإداري",r));}
     private String localRole(String role){if(role==null)return "غير محدد";switch(role){case "founder":return "👑 المؤسس";case "executive":return "🏛 المدير التنفيذي";case "deputy1":return "🥇 النائب الأول";case "deputy2":return "🥈 النائب الثاني";case "deputy3":return "🥉 النائب الثالث";case "supervisor":return "🛡 المشرف";case "admin_member":return "👥 عضو الإدارة";case "premium":return "⭐ عضو مميز";case "user":return "👤 مستخدم";default:return role;}}
     private String localLoginType(String type){if(type==null)return "غير محدد";switch(type){case "identity":return "إنشاء هوية";case "personal":return "تسجيل دخول";case "admin":return "دخول إداري";default:return type;}}
