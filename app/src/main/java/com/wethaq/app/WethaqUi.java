@@ -30,7 +30,9 @@ public final class WethaqUi{
         Window w=a.getWindow();
         w.setStatusBarColor(Color.rgb(3,10,16));
         w.setNavigationBarColor(Color.rgb(2,7,12));
-        w.getDecorView().setSystemUiVisibility(w.getDecorView().getSystemUiVisibility() & ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR & ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        int systemUiFlags=w.getDecorView().getSystemUiVisibility() & ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        if(Build.VERSION.SDK_INT>=26)systemUiFlags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        w.getDecorView().setSystemUiVisibility(systemUiFlags);
         View r=a.findViewById(android.R.id.content);
         if(r instanceof ViewGroup){
             r.setBackgroundResource(R.drawable.bg_wethaq);
@@ -67,11 +69,19 @@ public final class WethaqUi{
         b.setTranslationZ(dp(b,1));
         if(b.getContentDescription()==null||b.getContentDescription().length()==0)b.setContentDescription(b.getText());
         b.setOnTouchListener((v,e)->{
-            if(e.getAction()==MotionEvent.ACTION_DOWN)
+            if(e.getAction()==MotionEvent.ACTION_DOWN){
                 v.animate().scaleX(.985f).scaleY(.97f).translationZ(0).setDuration(70).start();
-            else if(e.getAction()==MotionEvent.ACTION_UP||e.getAction()==MotionEvent.ACTION_CANCEL)
+                return true;
+            }
+            if(e.getAction()==MotionEvent.ACTION_UP){
                 v.animate().scaleX(1f).scaleY(1f).translationZ(dp(v,1)).setDuration(110).start();
-            return false;
+                v.performClick();
+                return true;
+            }
+            if(e.getAction()==MotionEvent.ACTION_CANCEL){
+                v.animate().scaleX(1f).scaleY(1f).translationZ(dp(v,1)).setDuration(110).start();
+            }
+            return true;
         });
     }
 
@@ -279,14 +289,18 @@ public final class WethaqUi{
 
     private static final class ViewShade extends View{
         private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int[] gradientColors={Color.argb(45,0,0,0),Color.argb(105,0,0,0),Color.argb(220,2,9,15)};
+        private final float[] gradientStops={0f,.48f,1f};
+        private LinearGradient gradient;
         ViewShade(Context c){super(c);}
+        @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){
+            super.onSizeChanged(w,h,oldW,oldH);
+            gradient=h>0?new LinearGradient(0,0,0,h,gradientColors,gradientStops,Shader.TileMode.CLAMP):null;
+            p.setShader(gradient);
+        }
         @Override protected void onDraw(Canvas c){
             super.onDraw(c);
-            LinearGradient g=new LinearGradient(0,0,0,getHeight(),
-                    new int[]{Color.argb(45,0,0,0),Color.argb(105,0,0,0),Color.argb(220,2,9,15)},
-                    new float[]{0f,.48f,1f},Shader.TileMode.CLAMP);
-            p.setShader(g);
-            c.drawRect(0,0,getWidth(),getHeight(),p);
+            if(gradient!=null)c.drawRect(0,0,getWidth(),getHeight(),p);
             p.setShader(null);
             p.setColor(Color.argb(85,229,193,71));
             c.drawCircle(getWidth()*0.16f,getHeight()*0.16f,getWidth()*0.13f,p);
