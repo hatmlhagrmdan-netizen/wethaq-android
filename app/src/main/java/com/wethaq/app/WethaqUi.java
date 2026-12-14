@@ -68,21 +68,6 @@ public final class WethaqUi{
         b.setElevation(dp(b,6));
         b.setTranslationZ(dp(b,1));
         if(b.getContentDescription()==null||b.getContentDescription().length()==0)b.setContentDescription(b.getText());
-        b.setOnTouchListener((v,e)->{
-            if(e.getAction()==MotionEvent.ACTION_DOWN){
-                v.animate().scaleX(.985f).scaleY(.97f).translationZ(0).setDuration(70).start();
-                return true;
-            }
-            if(e.getAction()==MotionEvent.ACTION_UP){
-                v.animate().scaleX(1f).scaleY(1f).translationZ(dp(v,1)).setDuration(110).start();
-                v.performClick();
-                return true;
-            }
-            if(e.getAction()==MotionEvent.ACTION_CANCEL){
-                v.animate().scaleX(1f).scaleY(1f).translationZ(dp(v,1)).setDuration(110).start();
-            }
-            return true;
-        });
     }
 
     private static void styleField(EditText e){
@@ -173,7 +158,7 @@ public final class WethaqUi{
         portrait.setScaleType(ImageView.ScaleType.CENTER_CROP);
         portrait.setBackground(ovalBorder(portrait));
         portrait.setClipToOutline(true);
-        if(Build.VERSION.SDK_INT>=21)portrait.setOutlineProvider(new ViewOutlineProvider(){
+        portrait.setOutlineProvider(new ViewOutlineProvider(){
             @Override public void getOutline(View v,Outline o){o.setOval(0,0,v.getWidth(),v.getHeight());}
         });
         FrameLayout.LayoutParams pp=new FrameLayout.LayoutParams(dp(shell,76),dp(shell,76),Gravity.END|Gravity.TOP);
