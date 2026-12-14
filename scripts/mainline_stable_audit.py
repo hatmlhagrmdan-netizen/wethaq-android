@@ -15,6 +15,8 @@ def read(path: str) -> str:
 
 
 build = read("app/build.gradle")
+build_info = read("app/src/main/java/com/wethaq/app/BuildInfo.java")
+video_call = read("app/src/main/java/com/wethaq/app/VideoCallActivity.java")
 main = read("app/src/main/java/com/wethaq/app/MainActivity.java")
 message_service = read("app/src/main/java/com/wethaq/app/WethaqMessageService.java")
 config = read("app/src/main/java/com/wethaq/app/WethaqConfig.java")
@@ -40,6 +42,23 @@ for needle, message in [
 ]:
     if needle not in build:
         errors.append(message)
+
+version_name_line = next((line for line in build.splitlines() if "versionName" in line), "")
+version_code_line = next((line for line in build.splitlines() if "versionCode" in line), "")
+gradle_version = version_name_line.split("'")[1] if version_name_line.count("'") >= 2 else ""
+build_info_version = build_info.split('VERSION = "')[1].split('"')[0] if 'VERSION = "' in build_info else ""
+if not gradle_version or not build_info_version or gradle_version != build_info_version:
+    errors.append("Gradle versionName must match BuildInfo.VERSION")
+try:
+    if int(version_code_line.split()[-1]) < 1:
+        errors.append("versionCode must be a positive integer")
+except (ValueError, IndexError):
+    errors.append("versionCode is missing or invalid")
+
+if "if(!cleaned&&!callEstablished)" not in video_call:
+    errors.append("call setup timeout must remain active until ICE reports an established call")
+if "if(!cleaned&&!remoteDescriptionSet)" in video_call:
+    errors.append("call setup timeout must not stop merely after receiving a remote description")
 
 if re.search(r"storePassword\s+['\"]|keyPassword\s+['\"]|-----BEGIN (RSA|EC|PRIVATE) KEY-----", build):
     errors.append("hardcoded production signing credential material detected in Gradle configuration")
@@ -157,7 +176,7 @@ for needle, message in [
     ("actions/setup-java@v5", "Java setup pin missing"),
     ("java-version: '17'", "Java 17 pin missing"),
     ("actions/setup-node@v5", "Node setup pin missing"),
-    ("node-version: '22'", "Node 22 pin missing"),
+    ("node-version: '22.23.2'", "Node 22.23.2 pin missing"),
     ("gradle/actions/setup-gradle@v5", "Gradle setup action pin missing"),
     ("gradle-version: '8.9'", "Gradle 8.9 pin missing"),
     ("assembleCi", "CI assemble gate missing"),
@@ -167,9 +186,16 @@ for needle, message in [
     ("apksigner", "APK signature verification gate missing"),
     ("--print-certs", "certificate inspection gate missing"),
     ("actions/upload-artifact@v4", "artifact publication gate missing"),
+    ("npm run security:audit", "backend dependency security audit gate missing"),
 ]:
     if needle not in workflow:
         errors.append(message)
+
+if "permissions:\\n  contents: read" not in workflow:
+    errors.append("workflow-wide GitHub token permission must be read-only")
+production_section = workflow.split("  production:", 1)[1] if "  production:" in workflow else ""
+if "permissions:\\n      contents: write" not in production_section:
+    errors.append("only the production job may receive contents: write permission")
 
 if re.search(r"secrets\.WETHAQ_(PRODUCTION_KEYSTORE_B64|KEYSTORE_PASSWORD|KEY_ALIAS|KEY_PASSWORD|CERT_SHA256)", workflow):
     # These secrets belong only to the protected production job. Ensure the
