@@ -133,6 +133,15 @@ jobs:
       - name: Print full Android lint report
         if: failure() && hashFiles('app/build/intermediates/lint_intermediate_text_report/ci/lintReportCi/lint-results-ci.txt') != ''
         run: cat app/build/intermediates/lint_intermediate_text_report/ci/lintReportCi/lint-results-ci.txt
+      - name: Preserve Android lint reports for review
+        if: always() && hashFiles('app/build/reports/lint-results-ci.html') != ''
+        uses: actions/upload-artifact@v6
+        with:
+          name: Wethaq-Lint-${{ github.sha }}
+          path: |
+            app/build/reports/lint-results-ci.html
+            app/build/reports/lint-results-ci.xml
+          if-no-files-found: ignore
       - name: Enable KVM for Android 16 emulator
         shell: bash
         run: |
