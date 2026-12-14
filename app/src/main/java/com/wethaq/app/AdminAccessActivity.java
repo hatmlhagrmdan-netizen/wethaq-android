@@ -29,6 +29,7 @@ public final class AdminAccessActivity extends Activity {
     private JSONObject capabilities=new JSONObject();
     private EditText targetName,targetBirth;
     private TextView targetStatus;
+    private EditText targetReason;
 
     private int gold(){return Color.rgb(212,175,55);}
     private int dp(int v){return(int)(v*getResources().getDisplayMetrics().density+.5f);}
@@ -87,7 +88,7 @@ public final class AdminAccessActivity extends Activity {
         content.addView(box);
     }
 
-    private void addUserControlCard(){LinearLayout box=card("🛡 إدارة المستخدمين ضمن نطاق منصبك");targetName=field("الاسم الثلاثي للمستخدم");targetBirth=field("سنة الميلاد");targetBirth.setInputType(InputType.TYPE_CLASS_NUMBER);box.addView(targetName);box.addView(targetBirth);Button find=btn("🔎 بحث واختيار المستخدم");box.addView(find);targetStatus=tv("لم يتم اختيار مستخدم.",15,Color.WHITE);box.addView(targetStatus);
+    private void addUserControlCard(){LinearLayout box=card("🛡 إدارة المستخدمين ضمن نطاق منصبك");targetName=field("الاسم الثلاثي للمستخدم");targetBirth=field("سنة الميلاد");targetBirth.setInputType(InputType.TYPE_CLASS_NUMBER);targetReason=field("سبب الإجراء الإداري (للحظر)");box.addView(targetName);box.addView(targetBirth);box.addView(targetReason);Button find=btn("🔎 بحث واختيار المستخدم");box.addView(find);targetStatus=tv("لم يتم اختيار مستخدم.",15,Color.WHITE);box.addView(targetStatus);
         LinearLayout row1=new LinearLayout(this);row1.setOrientation(LinearLayout.HORIZONTAL);Button temp=btn("حظر مؤقت"),permanent=btn("حظر دائم");temp.setEnabled(can("banTemporary"));permanent.setEnabled(can("banPermanent"));row1.addView(temp,new LinearLayout.LayoutParams(0,dp(64),1));row1.addView(permanent,new LinearLayout.LayoutParams(0,dp(64),1));box.addView(row1);
         LinearLayout row2=new LinearLayout(this);row2.setOrientation(LinearLayout.HORIZONTAL);Button warn=btn("تنبيه"),unban=btn("إزالة حظر");warn.setEnabled(can("warn"));unban.setEnabled(can("unban"));row2.addView(warn,new LinearLayout.LayoutParams(0,dp(64),1));row2.addView(unban,new LinearLayout.LayoutParams(0,dp(64),1));box.addView(row2);
         if(can("removeRole")){Button remove=btn("🗑 إزالة المنصب الإداري");box.addView(remove);remove.setOnClickListener(v->removeTargetRole());}
@@ -107,13 +108,13 @@ public final class AdminAccessActivity extends Activity {
                     JSONObject u=candidates.get(which);selectedUserId=u.optString("wethaq_id");
                     targetName.setText(u.optString("name"));targetBirth.setText(u.optString("birth_year"));
                     JSONObject ban=u.optJSONObject("ban");
-                    targetStatus.setText("👤 "+u.optString("name")+"\nمعرف وَثاق: "+selectedUserId+"\nسنة الميلاد: "+u.optString("birth_year")+"\nالحالة: "+(ban==null?"نشط":"محظور"));
+                    targetStatus.setText("👤 "+u.optString("name")+"\nمعرف وَثاق: "+selectedUserId+"\nسنة الميلاد: "+u.optString("birth_year")+"\nالمنصب الحالي: "+localRole(u.optString("admin_role","user"))+"\nالحالة: "+(ban==null?"نشط":"محظور")+(ban==null?"":"\nسبب الحظر: "+ban.optString("reason","غير محدد")));
                 }).setNegativeButton("إلغاء",null).show();
             }catch(Exception e){toast("تعذر قراءة نتائج البحث");}
         });
     }
     private void temporaryBanDialog(){if(!can("banTemporary")){toast("هذا الإجراء غير متاح لمنصبك");return;}final EditText m=field("مدة الحظر بالدقائق");m.setInputType(InputType.TYPE_CLASS_NUMBER);new AlertDialog.Builder(this).setTitle("حظر مؤقت").setView(m).setPositiveButton("تنفيذ",(d,w)->{try{int minutes=Integer.parseInt(m.getText().toString().trim());if(minutes<=0)throw new NumberFormatException();banTarget(minutes);}catch(Exception e){toast("أدخل مدة صحيحة أكبر من صفر");}}).setNegativeButton("إلغاء",null).show();}
-    private void banTarget(int minutes){if(selectedUserId.isEmpty()){toast("اختر المستخدم أولًا");return;}if(minutes==0&&!can("banPermanent")){toast("الحظر الدائم غير متاح لمنصبك");return;}if(minutes>0&&!can("banTemporary")){toast("الحظر المؤقت غير متاح لمنصبك");return;}try{JSONObject q=new JSONObject();q.put("wethaqId",selectedUserId);q.put("minutes",minutes);q.put("reason",minutes>0?"حظر مؤقت بقرار إداري":"حظر دائم بقرار إداري");request("POST","/api/admin/rbac/ban",q.toString(),adminToken,r->{targetStatus.setText("🚫 تم تنفيذ الحظر على "+selectedUserId+(minutes>0?"\nالمدة: "+minutes+" دقيقة":"\nحظر دائم"));toast("تم تنفيذ الحظر ✓");});}catch(Exception e){toast("فشل الحظر");}}
+    private void banTarget(int minutes){if(selectedUserId.isEmpty()){toast("اختر المستخدم أولًا");return;}if(minutes==0&&!can("banPermanent")){toast("الحظر الدائم غير متاح لمنصبك");return;}if(minutes>0&&!can("banTemporary")){toast("الحظر المؤقت غير متاح لمنصبك");return;}try{JSONObject q=new JSONObject();q.put("wethaqId",selectedUserId);q.put("minutes",minutes);q.put("reason",targetReason==null||targetReason.getText().toString().trim().isEmpty()?(minutes>0?"حظر مؤقت بقرار إداري":"حظر دائم بقرار إداري"):targetReason.getText().toString().trim());request("POST","/api/admin/rbac/ban",q.toString(),adminToken,r->{targetStatus.setText("🚫 تم تنفيذ الحظر على "+selectedUserId+(minutes>0?"\nالمدة: "+minutes+" دقيقة":"\nحظر دائم"));toast("تم تنفيذ الحظر ✓");});}catch(Exception e){toast("فشل الحظر");}}
     private void unbanTarget(){if(!can("unban")){toast("إزالة الحظر غير متاحة لمنصبك");return;}if(selectedUserId.isEmpty()){toast("اختر المستخدم أولًا");return;}try{JSONObject q=new JSONObject();q.put("wethaqId",selectedUserId);requestStatus("POST","/api/admin/unban",q.toString(),adminToken,(code,body)->{if(code>=200&&code<300){try{JSONObject o=new JSONObject(body);int removed=o.optInt("removed",1);targetStatus.setText(removed>0?"✅ تمت إزالة الحظر عن "+selectedUserId:"ℹ️ المستخدم غير محظور حاليًا: "+selectedUserId);toast(removed>0?"تمت إزالة الحظر ✓":"لا يوجد حظر لإزالته");}catch(Exception ignored){targetStatus.setText("✅ تمت إزالة الحظر عن "+selectedUserId);toast("تمت إزالة الحظر ✓");}}else{String msg=error(body);targetStatus.setText("❌ فشل إزالة الحظر: "+msg);toast("فشل إزالة الحظر: "+msg);}});}catch(Exception e){toast("فشل إزالة الحظر");}}
     private void warnTarget(){if(!can("warn")){toast("التنبيه غير متاح لمنصبك");return;}if(selectedUserId.isEmpty()){toast("اختر المستخدم أولًا");return;}final EditText msg=field("رسالة التنبيه");new AlertDialog.Builder(this).setTitle("تنبيه المستخدم").setView(msg).setPositiveButton("إرسال",(d,w)->{String message=msg.getText().toString().trim();if(message.isEmpty()){toast("اكتب رسالة التنبيه");return;}try{JSONObject q=new JSONObject();q.put("wethaqId",selectedUserId);q.put("message",message);request("POST","/api/admin/alert",q.toString(),adminToken,r->toast("تم إرسال التنبيه ✓"));}catch(Exception e){toast("فشل التنبيه");}}).setNegativeButton("إلغاء",null).show();}
     private void removeTargetRole(){if(!can("removeRole")){toast("إزالة المنصب غير متاحة لمنصبك");return;}if(selectedUserId.isEmpty()){toast("اختر صاحب المنصب أولًا");return;}new AlertDialog.Builder(this).setTitle("إزالة المنصب").setMessage("سيتم إنهاء المنصب الإداري للمستخدم المحدد. هل تريد المتابعة؟").setPositiveButton("إزالة",(d,w)->{try{JSONObject q=new JSONObject();q.put("wethaqId",selectedUserId);request("POST","/api/admin/remove-role",q.toString(),adminToken,r->{targetStatus.setText("✅ تمت إزالة المنصب");toast("تمت إزالة المنصب ✓");});}catch(Exception e){toast("فشل إزالة المنصب");}}).setNegativeButton("إلغاء",null).show();}
@@ -275,7 +276,7 @@ public final class AdminAccessActivity extends Activity {
                     JSONObject p=plans.optJSONObject(i);if(p==null)continue;String role=p.optString("role","");
                     roles.add(role);form.addView(tv(p.optString("label",role),17,Color.WHITE));
                     EditText price=field("السعر بالليرة السورية — صفر لتعطيل المنصب");price.setInputType(InputType.TYPE_CLASS_NUMBER);
-                    price.setText(String.valueOf(p.optInt("priceSyp",0)));amounts.add(price);form.addView(price);
+                    price.setText(String.valueOf(p.optLong("priceSyp",0)));amounts.add(price);form.addView(price);
                 }
                 ScrollView scroll=new ScrollView(this);scroll.addView(form);
                 new AlertDialog.Builder(this).setTitle("أسعار الاشتراكات السنوية · ل.س").setView(scroll)
@@ -323,6 +324,7 @@ public final class AdminAccessActivity extends Activity {
             +"\nرقم العملية: "+order.optString("transactionId","")
             +"\nوقت الإرسال: "+order.optString("submittedAt","")
             +"\n\nافتح تطبيق شام كاش وتحقق يدويًا من وصول التحويل إلى عنوان الاستقبال، ومن تطابق المبلغ وملاحظة التحويل ورقم العملية قبل الاعتماد. لا تعتمد على صورة شاشة فقط.";
+        if(!"submitted".equals(order.optString("status",""))){new AlertDialog.Builder(this).setTitle("تفاصيل طلب الدفع #"+id).setMessage(detail).setPositiveButton("إغلاق",null).show();return;}
         new AlertDialog.Builder(this).setTitle("مراجعة طلب الدفع #"+id).setMessage(detail)
             .setPositiveButton("مطابقة واعتماد",(d,w)->new AlertDialog.Builder(this)
                 .setTitle("تأكيد اعتماد التحويل")
