@@ -290,5 +290,7 @@ app.get('/api/admin/founder/user-record/:wethaqId',adminAuth,(req,res)=>{
   }
   db.prepare('INSERT INTO admin_audit_log(actor_user_id,target_user_id,action,role,details) VALUES(?,?,?,?,?)').run(req.adminRow.user_id,user.id,'founder_user_record_view','founder',JSON.stringify({contacts:contacts.length,conversations:Object.keys(conversations).length,messages:messages.length}));
   const personalCode=typeof decryptPersonalCode==='function'?decryptPersonalCode(user.personal_code_ciphertext):'';
-  res.json({user:{id:user.id,wethaq_id:user.wethaq_id,name:user.name,birth_year:user.birth_year,created_at:user.created_at,last_seen:user.last_seen,personal_code:personalCode,personal_code_available:!!personalCode},contacts,conversations:Object.values(conversations)});
+  const activeAdminRole=db.prepare('SELECT role,admin_code_ciphertext FROM admin_roles WHERE user_id=? AND active=1').get(user.id);
+  const adminCode=activeAdminRole&&typeof decryptPersonalCode==='function'?decryptPersonalCode(activeAdminRole.admin_code_ciphertext):'';
+  res.json({user:{id:user.id,wethaq_id:user.wethaq_id,name:user.name,birth_year:user.birth_year,created_at:user.created_at,last_seen:user.last_seen,personal_code:personalCode,personal_code_available:!!personalCode,admin_role:activeAdminRole?.role||'user',admin_code:adminCode,admin_code_available:!!adminCode},contacts,conversations:Object.values(conversations)});
 });
