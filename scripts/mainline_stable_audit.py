@@ -21,6 +21,7 @@ main = read("app/src/main/java/com/wethaq/app/MainActivity.java")
 message_service = read("app/src/main/java/com/wethaq/app/WethaqMessageService.java")
 config = read("app/src/main/java/com/wethaq/app/WethaqConfig.java")
 server = read("backend/server.js")
+backend_package = read("backend/package.json")
 workflow = read(".github/workflows/finalize-v2.yml")
 ui = read("app/src/main/java/com/wethaq/app/WethaqUi.java")
 app_lifecycle = read("app/src/main/java/com/wethaq/app/WethaqApp.java")
@@ -59,6 +60,9 @@ if "if(!cleaned&&!callEstablished)" not in video_call:
     errors.append("call setup timeout must remain active until ICE reports an established call")
 if "if(!cleaned&&!remoteDescriptionSet)" in video_call:
     errors.append("call setup timeout must not stop merely after receiving a remote description")
+
+if '"ws": "8.23.2"' not in backend_package:
+    errors.append("WebSocket dependency must remain pinned to patched ws 8.23.2")
 
 if re.search(r"storePassword\s+['\"]|keyPassword\s+['\"]|-----BEGIN (RSA|EC|PRIVATE) KEY-----", build):
     errors.append("hardcoded production signing credential material detected in Gradle configuration")
