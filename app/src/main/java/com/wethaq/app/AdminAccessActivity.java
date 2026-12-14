@@ -77,8 +77,116 @@ public final class AdminAccessActivity extends Activity {
     private void copyText(String label,String value){try{ClipboardManager cm=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);cm.setPrimaryClip(ClipData.newPlainText(label,value));toast("تم نسخ "+label+" ✓");}catch(Exception e){toast("تعذر نسخ الرمز");}}
 
     private void addStructureCard(){Button structure=btn("📊 عرض الهيكل الإداري");content.addView(structure);structure.setOnClickListener(v->historyPublic());}
-    private void addAuditCards(){Button login=btn("👤 سجل دخول المستخدمين"),pos=btn("🏛 سجل المناصب والتعيينات"),structure=btn("📊 الهيكل الإداري العام"),audit=btn("🧾 سجل تدقيق المؤسس");content.addView(login);content.addView(pos);content.addView(structure);content.addView(audit);login.setOnClickListener(v->history("/api/admin/login-history?limit=200","سجل دخول المستخدمين"));pos.setOnClickListener(v->history("/api/admin/position-history?limit=200","سجل المناصب والتعيينات"));structure.setOnClickListener(v->historyPublic());audit.setOnClickListener(v->history("/api/admin/audit-log","سجل تدقيق المؤسس"));}
-    private void history(String path,String title){request("GET",path,null,adminToken,r->showText(title,r));}
+    private void addAuditCards(){
+        Button login=btn("👤 سجل دخول المستخدمين"),pos=btn("🏛 سجل المناصب والتعيينات"),structure=btn("📊 الهيكل الإداري العام"),audit=btn("🧾 سجل تدقيق المؤسس"),complaints=btn("📨 صندوق شكاوى المؤسس");
+        content.addView(login);content.addView(pos);content.addView(structure);content.addView(audit);content.addView(complaints);
+        TextView hint=tv("اضغط مطولًا على أي سجل لإزالته بعد التأكيد. الشكاوى محفوظة في صندوق مستقل.",13,Color.rgb(190,204,214));content.addView(hint);
+        login.setOnClickListener(v->history("/api/admin/login-history?limit=200","سجل دخول المستخدمين"));
+        pos.setOnClickListener(v->history("/api/admin/position-history?limit=200","سجل المناصب والتعيينات"));
+        structure.setOnClickListener(v->historyPublic());
+        audit.setOnClickListener(v->history("/api/admin/audit-log","سجل تدقيق المؤسس"));
+        complaints.setOnClickListener(v->history("/api/admin/complaints","صندوق شكاوى المؤسس"));
+        requestStatus("GET","/api/admin/complaints",null,adminToken,(code,body)->{
+            if(code>=200&&code<300)try{JSONObject box=new JSONObject(body);int open=box.optInt("open_count",0);complaints.setText("📨 صندوق شكاوى المؤسس · "+open+" جديدة");}catch(Exception ignored){}
+        });
+    }
+    private void history(String path,String title){request("GET",path,null,adminToken,r->{if(path.startsWith("/api/admin/complaints"))showComplaintsInbox(title,r);else showHistoryList(title,r,path);});}
+    private void showHistoryList(String title,String raw,String path){
+        JSONObject data;JSONArray records;
+        try{data=new JSONObject(raw);records=path.contains("/audit-log")?data.optJSONArray("logs"):data.optJSONArray("entries");}
+        catch(Exception e){toast("تعذر قراءة السجلات");return;}
+        base(title);
+        TextView hint=tv("اضغط على البطاقة لعرض تفاصيلها، أو اضغط مطولًا لحذف سجل محدد بعد التأكيد.",13,Color.rgb(190,204,214));content.addView(hint);
+        Button back=btn("رجوع إلى لوحة المؤسس");content.addView(back);back.setOnClickListener(v->loadRole());
+        LinearLayout list=new LinearLayout(this);list.setOrientation(LinearLayout.VERTICAL);content.addView(list);
+        if(records==null||records.length()==0){list.addView(tv("لا توجد سجلات لعرضها.",16,Color.LTGRAY));return;}
+        for(int i=0;i<records.length();i++){
+            JSONObject item=records.optJSONObject(i);if(item==null)continue;
+            long id=item.optLong("id",0);if(id<1)continue;
+            String details=historyRecordText(item,path);
+            String heading=path.contains("login-history")?"👤 سجل دخول":path.contains("position-history")?"🏛 سجل منصب":"🧾 سجل تدقيق";
+            LinearLayout row=card(heading+" · #"+id);TextView text=tv(details,15,Color.WHITE);row.addView(text,new LinearLayout.LayoutParams(-1,-2));list.addView(row);
+            row.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("تفاصيل السجل").setMessage(details).setPositiveButton("إغلاق",null).show());
+            row.setOnLongClickListener(v->{v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);confirmDeleteHistoryRecord(path,title,id,details);return true;});
+        }
+    }
+    private String historyRecordText(JSONObject e,String path){
+        StringBuilder out=new StringBuilder();
+        if(path.contains("login-history")){
+            out.append("📅 التاريخ: ").append(e.optString("created_at","غير متوفر"));
+            out.append("\\n👤 الاسم: ").append(e.optString("name","غير متوفر"));
+            out.append("\\n🆔 معرف وَثاق: ").append(e.optString("wethaq_id","غير متوفر"));
+            out.append("\\n🔐 العملية: ").append(localLoginType(e.optString("login_type")));
+        }else if(path.contains("position-history")){
+            out.append("📅 تاريخ التولي: ").append(e.optString("appointed_at","غير متوفر"));
+            out.append("\\n👤 الاسم: ").append(e.optString("name","غير متوفر"));
+            out.append("\\n🆔 معرف وَثاق: ").append(e.optString("wethaq_id","غير متوفر"));
+            out.append("\\n🎖 المنصب: ").append(e.optString("icon","")).append(' ').append(e.optString("role_label",localRole(e.optString("role"))));
+            out.append("\\n👑 عيّنه: ").append(e.optString("appointed_by_name","غير متوفر"));
+            out.append("\\n⏳ انتهاء الصلاحية: ").append(e.optString("expires_at","غير محدد"));
+            out.append("\\n🏁 تاريخ الانتهاء: ").append(e.optString("ended_at","ما زال قائمًا"));
+        }else{
+            out.append("📅 التاريخ: ").append(e.optString("created_at","غير متوفر"));
+            out.append("\\n⚙️ العملية: ").append(localAction(e.optString("action")));
+            out.append("\\n🎖 المنصب: ").append(localRole(e.optString("role")));
+            out.append("\\n👤 المنفذ: ").append(e.optString("actor_name","غير متوفر"));
+            String target=e.optString("target_name","");if(!target.isEmpty())out.append("\\n🎯 المستهدف: ").append(target);
+            String details=e.optString("details","");if(!details.isEmpty())out.append("\\n📝 التفاصيل: ").append(details);
+        }
+        return out.toString();
+    }
+    private void confirmDeleteHistoryRecord(String path,String title,long id,String details){
+        String endpoint=path.split("\\\\?")[0]+"/"+id;
+        new AlertDialog.Builder(this).setTitle("تأكيد حذف السجل")
+            .setMessage("سيُحذف هذا السجل نهائيًا، وستُسجل عملية الحذف نفسها في سجل تدقيق جديد.\\n\\n"+details+"\\n\\nهل تريد المتابعة؟")
+            .setPositiveButton("حذف السجل",(d,w)->requestStatus("DELETE",endpoint,null,adminToken,(code,body)->{
+                if(code>=200&&code<300){toast("تم حذف السجل ✓");history(path,title);}else toast("تعذر حذف السجل: "+error(body));
+            })).setNegativeButton("إلغاء",null).show();
+    }
+    private void showComplaintsInbox(String title,String raw){
+        JSONObject data;JSONArray complaints;
+        try{data=new JSONObject(raw);complaints=data.optJSONArray("complaints");}
+        catch(Exception e){toast("تعذر قراءة صندوق الشكاوى");return;}
+        base(title);
+        TextView summary=tv("الشكاوى الجديدة: "+(data.optInt("open_count",0))+" · جميع الشكاوى محفوظة هنا بعيدًا عن جهات الاتصال.",15,gold());content.addView(summary);
+        TextView hint=tv("اضغط على الشكوى لقراءتها وإدارة حالتها، أو اضغط مطولًا لفتح الإجراءات.",13,Color.rgb(190,204,214));content.addView(hint);
+        Button back=btn("رجوع إلى لوحة المؤسس");content.addView(back);back.setOnClickListener(v->loadRole());
+        LinearLayout list=new LinearLayout(this);list.setOrientation(LinearLayout.VERTICAL);content.addView(list);
+        if(complaints==null||complaints.length()==0){list.addView(tv("صندوق الشكاوى فارغ حاليًا ✓",17,Color.LTGRAY));return;}
+        for(int i=0;i<complaints.length();i++){
+            JSONObject item=complaints.optJSONObject(i);if(item==null)continue;
+            long id=item.optLong("id",0);if(id<1)continue;
+            String status=item.optString("status","open");
+            String state="resolved".equals(status)?"✅ تمت المعالجة":"🆕 جديدة";
+            LinearLayout row=card(state+" · شكوى #"+id);
+            TextView sender=tv(item.optString("from_name","مستخدم")+" · "+item.optString("from_wethaq_id",""),14,Color.rgb(210,205,185));
+            TextView body=tv(item.optString("message",""),16,Color.WHITE);
+            TextView date=tv("📅 "+item.optString("created_at","غير متوفر"),12,Color.LTGRAY);
+            row.addView(sender);row.addView(body);row.addView(date);list.addView(row);
+            row.setOnClickListener(v->showComplaintActions(item));
+            row.setOnLongClickListener(v->{v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);showComplaintActions(item);return true;});
+        }
+    }
+    private void showComplaintActions(JSONObject complaint){
+        long id=complaint.optLong("id",0);if(id<1)return;
+        String status=complaint.optString("status","open");
+        String next="resolved".equals(status)?"open":"resolved";
+        String action="resolved".equals(status)?"إعادة فتح الشكوى":"تمييز الشكوى بأنها عولجت";
+        String message="من: "+complaint.optString("from_name","مستخدم")+"\\nمعرف وَثاق: "+complaint.optString("from_wethaq_id","")+"\\nالتاريخ: "+complaint.optString("created_at","غير متوفر")+"\\nالحالة: "+("resolved".equals(status)?"تمت المعالجة":"جديدة")+"\\n\\n"+complaint.optString("message","");
+        new AlertDialog.Builder(this).setTitle("شكوى رقم "+id).setMessage(message)
+            .setPositiveButton(action,(d,w)->requestStatus("POST","/api/admin/complaints/"+id+"/status",complaintStatusBody(next),adminToken,(code,body)->{
+                if(code>=200&&code<300){toast("تم تحديث حالة الشكوى ✓");history("/api/admin/complaints","صندوق شكاوى المؤسس");}else toast("تعذر تحديث الشكوى: "+error(body));
+            }))
+            .setNeutralButton("حذف الشكوى",(d,w)->confirmDeleteComplaint(id,complaint.optString("from_name","مستخدم")))
+            .setNegativeButton("إغلاق",null).show();
+    }
+    private String complaintStatusBody(String status){try{return new JSONObject().put("status",status).toString();}catch(Exception e){return "{}";}}
+    private void confirmDeleteComplaint(long id,String sender){
+        new AlertDialog.Builder(this).setTitle("تأكيد حذف الشكوى").setMessage("سيتم حذف الشكوى المقدمة من "+sender+" نهائيًا من صندوق المؤسس. هل تريد المتابعة؟")
+            .setPositiveButton("حذف نهائي",(d,w)->requestStatus("DELETE","/api/admin/complaints/"+id,null,adminToken,(code,body)->{
+                if(code>=200&&code<300){toast("تم حذف الشكوى ✓");history("/api/admin/complaints","صندوق شكاوى المؤسس");}else toast("تعذر حذف الشكوى: "+error(body));
+            })).setNegativeButton("إلغاء",null).show();
+    }
     private void historyPublic(){request("GET","/api/admin/structure",null,adminToken,r->showText("الهيكل الإداري",r));}
     private String localRole(String role){if(role==null)return "غير محدد";switch(role){case "founder":return "👑 المؤسس";case "executive":return "🏛 المدير التنفيذي";case "deputy1":return "🥇 النائب الأول";case "deputy2":return "🥈 النائب الثاني";case "deputy3":return "🥉 النائب الثالث";case "supervisor":return "🛡 المشرف";case "admin_member":return "👥 عضو الإدارة";case "premium":return "⭐ عضو مميز";case "user":return "👤 مستخدم";default:return role;}}
     private String localLoginType(String type){if(type==null)return "غير محدد";switch(type){case "identity":return "إنشاء هوية";case "personal":return "تسجيل دخول";case "admin":return "دخول إداري";default:return type;}}
