@@ -35,6 +35,7 @@ public final class ShamCashPaymentActivity extends Activity {
     private Button submitButton;
     private final ArrayList<String> roleKeys=new ArrayList<>();
     private boolean claimDialogShown=false;
+    private String activeOrderKey(){return "shamcash_active_order_id_"+prefs.getString("wethaq_id","guest");}
 
     private int dp(int v){return (int)(v*getResources().getDisplayMetrics().density+.5f);}
     private TextView text(String value,int size,int color){
@@ -91,7 +92,7 @@ public final class ShamCashPaymentActivity extends Activity {
                 Button create=button("إنشاء فاتورة تحويل");choose.addView(create);body.addView(choose);
                 create.setOnClickListener(v->{if(selectedRole.isEmpty()){toast("اختر المنصب أولًا");return;}createOrder();});
                 statusView.setText("اختر المنصب لإنشاء فاتورة. لا يتم تفعيل الاشتراك قبل مراجعة التحويل واعتماده من المؤسس.");
-                long saved=prefs.getLong("shamcash_active_order_id",0);
+                long saved=prefs.getLong(activeOrderKey(),0);
                 if(saved>0){orderId=saved;loadExistingOrder();}
             }catch(Exception e){statusView.setText("تعذر قراءة باقات الاشتراك.");}
         });
@@ -100,15 +101,15 @@ public final class ShamCashPaymentActivity extends Activity {
         try{
             JSONObject payload=new JSONObject().put("role",selectedRole);
             request("POST","/api/payments/shamcash/orders",payload.toString(),(code,raw)->{
-                if(code<200||code>=300){toast("تعذر إنشاء الفاتورة: "+error(raw));return;}
-                try{JSONObject order=new JSONObject(raw);orderId=order.optLong("id",0);prefs.edit().putLong("shamcash_active_order_id",orderId).apply();displayInvoice(order);}
+                if(code<200||code>=300){try{JSONObject failure=new JSONObject(raw);if("payment_order_already_pending".equals(failure.optString("error"))){orderId=failure.optLong("orderId",0);if(orderId>0){prefs.edit().putLong(activeOrderKey(),orderId).apply();loadExistingOrder();toast("استعدنا فاتورتك السابقة لهذا الحساب.");return;}}}catch(Exception ignored){}toast("تعذر إنشاء الفاتورة: "+error(raw));return;}
+                try{JSONObject order=new JSONObject(raw);orderId=order.optLong("id",0);prefs.edit().putLong(activeOrderKey(),orderId).apply();displayInvoice(order);}
                 catch(Exception e){toast("تعذر قراءة الفاتورة");}
             });
         }catch(Exception e){toast("تعذر تجهيز طلب الدفع");}
     }
     private void loadExistingOrder(){
         request("GET","/api/payments/shamcash/orders/"+orderId,null,(code,raw)->{
-            if(code<200||code>=300){prefs.edit().remove("shamcash_active_order_id").apply();return;}
+            if(code<200||code>=300){prefs.edit().remove(activeOrderKey()).apply();return;}
             try{JSONObject order=new JSONObject(raw);walletAddress=order.optString("walletAddress",walletAddress);displayInvoice(order);updateOrderStatus(order);}
             catch(Exception ignored){}
         });
@@ -164,15 +165,17 @@ public final class ShamCashPaymentActivity extends Activity {
             if(submitButton!=null)submitButton.setEnabled(false);if(transactionField!=null)transactionField.setEnabled(false);
         }else if("rejected".equals(state)){
             statusView.setText("لم يتم اعتماد الدفع. السبب: "+order.optString("rejectionReason","راجع المؤسس."));
+            prefs.edit().remove(activeOrderKey()).apply();
             if(submitButton!=null)submitButton.setEnabled(false);
         }else if("expired".equals(state)){
             statusView.setText("انتهت صلاحية الفاتورة. أنشئ فاتورة جديدة.");
+            prefs.edit().remove(activeOrderKey()).apply();
             if(submitButton!=null)submitButton.setEnabled(false);
         }else if("paid".equals(state)){
             statusView.setText("تم اعتماد الدفع وتفعيل الاشتراك ✓");
             if(submitButton!=null)submitButton.setEnabled(false);
             String claim=order.optString("claimCode","");
-            if(!claim.isEmpty()&&!claimDialogShown)showClaimCode(claim);
+            if(!claim.isEmpty()&&!claimDialogShown)showClaimCode(claim);else if(!order.optBoolean("claimCodeAvailable",false))prefs.edit().remove(activeOrderKey()).apply();
         }else statusView.setText("حالة الطلب: "+state);
     }
     private void showClaimCode(String code){
@@ -189,7 +192,7 @@ public final class ShamCashPaymentActivity extends Activity {
     private void ackClaimCode(){
         if(orderId<1)return;
         request("POST","/api/payments/shamcash/orders/"+orderId+"/claim","{}",(code,raw)->{
-            if(code>=200&&code<300){toast("تم تأكيد استلام رمز المنصب.");refreshOrder();}
+            if(code>=200&&code<300){prefs.edit().remove(activeOrderKey()).apply();toast("تم تأكيد استلام رمز المنصب.");refreshOrder();}
             else toast("لم يتم تأكيد استلام الرمز بعد. يمكنك تحديث الحالة لإظهاره مجددًا.");
         });
     }

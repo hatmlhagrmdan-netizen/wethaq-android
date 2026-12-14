@@ -89,7 +89,25 @@ app.get('/api/me/actions',auth,(req,res)=>{
   const unread=db.prepare('SELECT COUNT(*) n FROM user_action_notifications WHERE target_user_id=? AND read_at IS NULL').get(Number(req.user.sub)).n;
   res.json({unreadCount:Number(unread||0),actions:rows});
 });
-app.post('/api/me/actions/delivered',auth,(req,res)=>{const ids=Array.isArray(req.body?.ids)?req.body.ids.map(Number).filter(Number.isInteger).slice(0,100):[];if(ids.length){const marks=ids.map(()=>'?').join(',');db.prepare(`UPDATE user_action_notifications SET delivered_at=COALESCE(delivered_at,?) WHERE target_user_id=? AND id IN (${marks})`).run(now(),Number(req.user.sub),...ids)}res.json({ok:true,count:ids.length})});
+function authForActionDelivery(req,res,next){
+  const header=req.headers.authorization||'',token=header.startsWith('Bearer ')?header.slice(7):'';
+  if(!token)return res.status(401).json({error:'unauthorized'});
+  try{
+    const decoded=jwt.verify(token,JWT_SECRET);
+    const userId=Number(decoded.sub);
+    if(!Number.isSafeInteger(userId)||userId<1||!db.prepare('SELECT id FROM users WHERE id=?').get(userId))return res.status(401).json({error:'invalid_token'});
+    req.user=decoded;next();
+  }catch{return res.status(401).json({error:'invalid_token'});}
+}
+app.post('/api/me/actions/delivered',authForActionDelivery,(req,res)=>{
+  const ids=Array.isArray(req.body?.ids)?req.body.ids.map(Number).filter(Number.isSafeInteger).filter(id=>id>0).slice(0,100):[];
+  let updated=0;
+  if(ids.length){
+    const marks=ids.map(()=>'?').join(',');
+    updated=db.prepare(`UPDATE user_action_notifications SET delivered_at=COALESCE(delivered_at,?) WHERE target_user_id=? AND id IN (${marks})`).run(now(),Number(req.user.sub),...ids).changes;
+  }
+  res.json({ok:true,count:Number(updated||0)});
+});
 app.post('/api/me/actions/read',auth,(req,res)=>{
   if(req.body?.all===true){db.prepare('UPDATE user_action_notifications SET read_at=? WHERE target_user_id=? AND read_at IS NULL').run(now(),Number(req.user.sub));}
   else if(Array.isArray(req.body?.ids)&&req.body.ids.length){

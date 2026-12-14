@@ -266,6 +266,8 @@ const reusedTransfer=await request(`/api/payments/shamcash/orders/${secondInvoic
 assert(reusedTransfer.response.status===409&&reusedTransfer.body.error==='transaction_id_already_used','duplicate ShamCash transaction ID was accepted');
 const temporaryBan=await request('/api/admin/rbac/ban',{method:'POST',headers:{authorization:`Bearer ${shamCashAdminToken}`},body:JSON.stringify({wethaqId:b.body.user.wethaq_id,minutes:5,reason:'اختبار إزالة الحظر'})});
 assert(temporaryBan.response.ok,'founder could not set a temporary ban for unban regression');
+const bannedActionAck=await request('/api/me/actions/delivered',{method:'POST',headers:{authorization:`Bearer ${b.body.token}`},body:JSON.stringify({ids:Array.from({length:100},(_,i)=>i+1)})});
+assert(bannedActionAck.response.ok&&Number(bannedActionAck.body.count)>0,'banned account could not acknowledge its own action notification delivery');
 const unban=await request('/api/admin/unban',{method:'POST',headers:{authorization:`Bearer ${shamCashAdminToken}`},body:JSON.stringify({wethaqId:b.body.user.wethaq_id})});
 assert(unban.response.ok&&Number(unban.body.removed)===1,'founder unban route did not parse and remove the target ban');
 
