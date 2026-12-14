@@ -60,6 +60,18 @@ const ADMIN_POLICY={
   admin_member:{label:'عضو الإدارة',icon:'👥',fee:7,capacity:27,appoints:[],permissions:['الحظر المؤقت للمستخدمين','التحذير']},
   premium:{label:'عضو مميز',icon:'⭐',fee:2,capacity:null,appoints:[],permissions:['التحذير للمستخدمين']}
 };
+const ROLE_CAPABILITIES={
+  founder:{manageUsers:true,banPermanent:true,banTemporary:true,unban:true,warn:true,assign:true,removeRole:true,viewStructure:true,viewAudit:true},
+  executive:{manageUsers:true,banPermanent:true,banTemporary:true,unban:true,warn:true,assign:true,removeRole:true,viewStructure:true,viewAudit:false},
+  deputy1:{manageUsers:true,banPermanent:true,banTemporary:true,unban:true,warn:true,assign:true,removeRole:true,viewStructure:true,viewAudit:false},
+  deputy2:{manageUsers:true,banPermanent:false,banTemporary:true,unban:true,warn:true,assign:true,removeRole:true,viewStructure:true,viewAudit:false},
+  deputy3:{manageUsers:true,banPermanent:false,banTemporary:true,unban:true,warn:true,assign:true,removeRole:true,viewStructure:true,viewAudit:false},
+  supervisor:{manageUsers:true,banPermanent:false,banTemporary:true,unban:true,warn:true,assign:true,removeRole:false,viewStructure:true,viewAudit:false},
+  admin_member:{manageUsers:true,banPermanent:false,banTemporary:true,unban:false,warn:true,assign:false,removeRole:false,viewStructure:false,viewAudit:false},
+  premium:{manageUsers:false,banPermanent:false,banTemporary:false,unban:false,warn:true,assign:false,removeRole:false,viewStructure:false,viewAudit:false}
+};
+function roleCan(role,capability){return Boolean(ROLE_CAPABILITIES[role]?.[capability]);}
+
 const ADMIN_RANK={founder:0,executive:1,deputy1:2,deputy2:3,deputy3:4,supervisor:5,admin_member:6,premium:7,user:8};
 const ADMIN_CODE_LIMIT=64;
 db.exec(`CREATE TABLE IF NOT EXISTS admin_roles(user_id INTEGER PRIMARY KEY,role TEXT NOT NULL,code_hash TEXT,subscription_expires_at TEXT,appointed_by INTEGER,appointed_by_role TEXT,appointed_at TEXT,active INTEGER NOT NULL DEFAULT 1,code_version INTEGER NOT NULL DEFAULT 1,FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE);CREATE TABLE IF NOT EXISTS admin_audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT,actor_user_id INTEGER,target_user_id INTEGER,action TEXT NOT NULL,role TEXT,details TEXT,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,FOREIGN KEY(actor_user_id) REFERENCES users(id) ON DELETE SET NULL,FOREIGN KEY(target_user_id) REFERENCES users(id) ON DELETE SET NULL);CREATE INDEX IF NOT EXISTS idx_admin_role ON admin_roles(role,active);CREATE INDEX IF NOT EXISTS idx_admin_audit ON admin_audit_log(id);`);

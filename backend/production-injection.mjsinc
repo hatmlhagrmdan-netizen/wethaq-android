@@ -63,19 +63,6 @@ END;
 `);
 
 
-const ROLE_CAPABILITIES={
-  founder:{manageUsers:true,banPermanent:true,banTemporary:true,unban:true,warn:true,assign:true,removeRole:true,viewStructure:true,viewAudit:true},
-  executive:{manageUsers:true,banPermanent:true,banTemporary:true,unban:true,warn:true,assign:true,removeRole:true,viewStructure:true,viewAudit:false},
-  deputy1:{manageUsers:true,banPermanent:true,banTemporary:true,unban:true,warn:true,assign:true,removeRole:true,viewStructure:true,viewAudit:false},
-  deputy2:{manageUsers:true,banPermanent:false,banTemporary:true,unban:true,warn:true,assign:true,removeRole:true,viewStructure:true,viewAudit:false},
-  deputy3:{manageUsers:true,banPermanent:false,banTemporary:true,unban:true,warn:true,assign:true,removeRole:true,viewStructure:true,viewAudit:false},
-  supervisor:{manageUsers:true,banPermanent:false,banTemporary:true,unban:true,warn:true,assign:true,removeRole:false,viewStructure:true,viewAudit:false},
-  admin_member:{manageUsers:true,banPermanent:false,banTemporary:true,unban:false,warn:true,assign:false,removeRole:false,viewStructure:false,viewAudit:false},
-  premium:{manageUsers:false,banPermanent:false,banTemporary:false,unban:false,warn:true,assign:false,removeRole:false,viewStructure:false,viewAudit:false}
-};
-function roleCan(role,capability){return Boolean(ROLE_CAPABILITIES[role]?.[capability]);}
-
-
 db.exec(`
 CREATE TABLE IF NOT EXISTS shamcash_subscription_plans(role TEXT PRIMARY KEY,price_syp INTEGER NOT NULL DEFAULT 0,enabled INTEGER NOT NULL DEFAULT 0,updated_at TEXT,updated_by INTEGER);
 CREATE TABLE IF NOT EXISTS shamcash_payment_orders(
