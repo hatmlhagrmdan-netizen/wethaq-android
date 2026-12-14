@@ -203,9 +203,10 @@ app.get('/api/payments/shamcash/orders/:id',auth,(req,res)=>{
  const row=db.prepare('SELECT * FROM shamcash_payment_orders WHERE id=? AND user_id=?').get(id,Number(req.user.sub));
  if(!row)return res.status(404).json({error:'payment_order_not_found'});
  if(row.status==='awaiting_transfer'&&new Date(row.expires_at)<=new Date()){db.prepare("UPDATE shamcash_payment_orders SET status='expired' WHERE id=? AND status='awaiting_transfer'").run(id);row.status='expired';}
- let claimCode=null;if(row.status==='paid'&&row.claim_code){claimCode=row.claim_code;db.prepare('UPDATE shamcash_payment_orders SET claim_code=NULL,claim_code_claimed_at=? WHERE id=? AND user_id=?').run(now(),id,Number(req.user.sub));}
+ const claimCode=row.status==='paid'?row.claim_code:null;
  return res.json({...shamCashPublicOrder(row),claimCode,claimCodeAvailable:Boolean(claimCode)});
 });
+app.post('/api/payments/shamcash/orders/:id/claim',auth,(req,res)=>{const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:'invalid_order_id'});const row=db.prepare('SELECT id,status,claim_code FROM shamcash_payment_orders WHERE id=? AND user_id=?').get(id,Number(req.user.sub));if(!row)return res.status(404).json({error:'payment_order_not_found'});if(row.status!=='paid')return res.status(409).json({error:'payment_not_approved'});if(!row.claim_code)return res.json({ok:true,claimed:true,alreadyClaimed:true});db.prepare('UPDATE shamcash_payment_orders SET claim_code=NULL,claim_code_claimed_at=? WHERE id=? AND user_id=? AND claim_code IS NOT NULL').run(now(),id,Number(req.user.sub));return res.json({ok:true,claimed:true});});
 app.post('/api/payments/shamcash/orders/:id/submit',auth,(req,res)=>{
  const id=Number(req.params.id),transactionId=String(req.body?.transactionId||'').trim();
  if(!Number.isSafeInteger(id)||id<1||!/^[0-9]{5,32}$/.test(transactionId))return res.status(400).json({error:'invalid_transaction_id'});
