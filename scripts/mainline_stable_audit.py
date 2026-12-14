@@ -205,7 +205,7 @@ for needle, message in [
     ("bundleRelease", "production AAB build gate missing"),
     ("apksigner", "APK signature verification gate missing"),
     ("--print-certs", "certificate inspection gate missing"),
-    ("actions/upload-artifact@v4", "artifact publication gate missing"),
+    ("actions/upload-artifact@v6", "artifact publication gate missing"),
     ("npm run security:audit", "backend dependency security audit gate missing"),
 ]:
     if needle not in workflow:
