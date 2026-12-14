@@ -143,6 +143,8 @@ app.get('/api/contacts',auth,(req,res)=>{
 });
 
 // تأمين مسار إزالة الحظر القديم: القرار النهائي للخادم حسب سلّم الصلاحيات.
+// مرجع موجّه Express لترتيب طبقة معالجة الردود بعد تسجيل المسارات.
+const __wethaqRouter=app.router||app._router;
 // توحيد الصلاحيات والسجلات من نقطة واحدة للخادم.
 const __wethaqResponseLayer=(req,res,next)=>{
   const originalJson=res.json.bind(res);
