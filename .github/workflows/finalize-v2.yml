@@ -6,6 +6,8 @@ name: Wethaq Unified CI and Production Release
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
