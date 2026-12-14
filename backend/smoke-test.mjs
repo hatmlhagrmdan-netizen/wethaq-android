@@ -17,7 +17,7 @@ const request = async (path, options = {}) => {
 const health = await request('/health');
 assert(health.response.ok && health.body.ok === true, 'health failed');
 assert(health.body.auth === 'name_birth_year_personal_code', 'health auth mode is not personal-code based');
-assert(health.body.search === 'public', 'public search contract changed unexpectedly');
+assert(health.body.search === 'authenticated', 'authenticated search contract changed unexpectedly');
 assert(health.body.websocket === '/ws', 'websocket contract missing');
 
 const suffix = Date.now();
@@ -42,7 +42,9 @@ assert(wrongCode.response.status === 401 && wrongCode.body.error === 'invalid_pe
 const newDeviceLogin = await request('/api/login', { method: 'POST', body: JSON.stringify({ name: `اختبار وثاق ${suffix}`, birthYear: 1995, personalCode, deviceKey: `new-device-${suffix}` }) });
 assert(newDeviceLogin.response.ok && newDeviceLogin.body.user?.wethaq_id === a.body.user.wethaq_id, 'cross-device identity login failed');
 
-const search = await request(`/api/search?q=${encodeURIComponent(`اختبار وثاق ${suffix}`)}`);
+const anonymousSearch = await request(`/api/search?q=${encodeURIComponent(`اختبار وثاق ${suffix}`)}`);
+assert(anonymousSearch.response.status === 401, 'anonymous search must be rejected');
+const search = await request(`/api/search?q=${encodeURIComponent(`اختبار وثاق ${suffix}`)}`, { headers: { authorization: `Bearer ${newDeviceLogin.body.token}` } });
 assert(search.response.ok && search.body.users?.some(u => u.wethaq_id === a.body.user.wethaq_id), 'public search failed');
 assert(search.body.users.every(u => !Object.prototype.hasOwnProperty.call(u, 'personal_code_hash')), 'private auth material leaked in search');
 assert(search.body.users.every(u => !Object.prototype.hasOwnProperty.call(u, 'birth_year')), 'birth year leaked in public search');
