@@ -9,15 +9,20 @@ import android.animation.ObjectAnimator;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.LruCache;
 import android.view.*;
 import android.widget.*;
 import org.json.*;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public final class WethaqUi{
-    private static final int GOLD=Color.rgb(229,193,71),GOLD_SOFT=Color.rgb(246,222,132),DARK=Color.rgb(10,29,43),PRESSED=Color.rgb(18,50,71),MUTED=Color.rgb(165,178,188);
+    private static final int GOLD=Color.rgb(238,199,91),GOLD_SOFT=Color.rgb(255,230,157),DARK=Color.rgb(5,18,30),PRESSED=Color.rgb(18,65,79),MUTED=Color.rgb(169,190,202),TEAL=Color.rgb(78,211,190);
+    private static final ExecutorService AVATAR_EXECUTOR=Executors.newFixedThreadPool(3);
+    private static final LruCache<String,Bitmap> AVATAR_CACHE=new LruCache<String,Bitmap>(4096){@Override protected int sizeOf(String key,Bitmap value){return Math.max(1,value.getByteCount()/1024);}};
     private static final String API=WethaqConfig.API;
     private WethaqUi(){}
 
@@ -188,7 +193,7 @@ public final class WethaqUi{
         shell.addView(text,tp);
 
         TextView live=new TextView(a);
-        live.setText("● LIVE • هوية وَثاق");
+        live.setText("● وَثاق • اتصال حي");
         live.setTextColor(GOLD_SOFT);
         live.setTextSize(11);
         live.setGravity(Gravity.CENTER);
@@ -296,25 +301,30 @@ public final class WethaqUi{
 
     private static void loadAvatarDrawable(String id,String token,DrawableConsumer consumer){
         if(id==null||!id.matches("[A-Za-z0-9_]{3,120}")||token==null||token.isEmpty())return;
-        new Thread(()->{
+        Bitmap cached=AVATAR_CACHE.get(id);
+        if(cached!=null){consumer.accept(new CircularBitmapDrawable(cached));return;}
+        AVATAR_EXECUTOR.execute(()->{
+            HttpURLConnection c=null;
             try{
-                HttpURLConnection c=(HttpURLConnection)new URL(API+"/api/users/"+URLEncoder.encode(id,"UTF-8")+"/avatar").openConnection();
+                c=(HttpURLConnection)new URL(API+"/api/users/"+URLEncoder.encode(id,"UTF-8")+"/avatar").openConnection();
                 c.setRequestProperty("Authorization","Bearer "+token);
-                c.setConnectTimeout(5000);
-                c.setReadTimeout(7000);
-                if(c.getResponseCode()!=200){c.disconnect();return;}
-                InputStream in=c.getInputStream();
+                c.setConnectTimeout(3500);
+                c.setReadTimeout(5000);
+                c.setUseCaches(true);
+                if(c.getResponseCode()!=200)return;
                 ByteArrayOutputStream out=new ByteArrayOutputStream();
-                byte[] z=new byte[4096];int n;
-                while((n=in.read(z))!=-1)out.write(z,0,n);
-                in.close();c.disconnect();
+                try(InputStream in=c.getInputStream()){
+                    byte[] z=new byte[4096];int n;
+                    while((n=in.read(z))!=-1)out.write(z,0,n);
+                }
                 String data=new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8)).optString("imageBase64","");
                 if(data.isEmpty())return;
                 byte[] raw=android.util.Base64.decode(data,android.util.Base64.DEFAULT);
                 Bitmap bm=BitmapFactory.decodeByteArray(raw,0,raw.length);
-                if(bm!=null)consumer.accept(new CircularBitmapDrawable(bm));
-            }catch(Exception ignored){}
-        }).start();
+                if(bm!=null){AVATAR_CACHE.put(id,bm);consumer.accept(new CircularBitmapDrawable(bm));}
+            }catch(Exception ignored){
+            }finally{if(c!=null)c.disconnect();}
+        });
     }
 
     public static String contactIdForName(android.content.Context c,String name){
