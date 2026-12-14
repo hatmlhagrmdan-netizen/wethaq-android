@@ -98,7 +98,7 @@ public final class VideoCallActivity extends Activity {
     }
 
     private boolean isIncoming(){return incomingOffer!=null&&!incomingOffer.trim().isEmpty();}
-    private void registerCallSignalReceiver(){IntentFilter f=new IntentFilter("com.wethaq.CALL_SIGNAL");if(Build.VERSION.SDK_INT>=33)registerReceiver(callSignalReceiver,f,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(callSignalReceiver,f);}
+    private void registerCallSignalReceiver(){IntentFilter f=new IntentFilter("com.wethaq.CALL_SIGNAL");androidx.core.content.ContextCompat.registerReceiver(this,callSignalReceiver,f,androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);}
     private void unregisterCallSignalReceiver(){try{unregisterReceiver(callSignalReceiver);}catch(Exception ignored){}}
 
 
