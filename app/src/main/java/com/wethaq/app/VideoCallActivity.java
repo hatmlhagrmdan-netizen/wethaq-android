@@ -107,7 +107,7 @@ public final class VideoCallActivity extends Activity {
         if(!audioOnly){
             remoteView=new SurfaceViewRenderer(this);localView=new SurfaceViewRenderer(this);
             root.addView(remoteView,new FrameLayout.LayoutParams(-1,-1));
-            FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(dp(120),dp(180),Gravity.RIGHT|Gravity.TOP);lp.setMargins(0,dp(76),dp(16),0);root.addView(localView,lp);
+            FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(dp(120),dp(180),Gravity.END|Gravity.TOP);lp.setMargins(0,dp(76),dp(16),0);root.addView(localView,lp);
         }else{
             TextView call=new TextView(this);call.setText("📞\nمكالمة صوتية\n"+String.valueOf(getIntent().getStringExtra("name")));call.setTextColor(Color.WHITE);call.setTextSize(25);call.setGravity(Gravity.CENTER);call.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);root.addView(call,new FrameLayout.LayoutParams(-1,-1));
         }
