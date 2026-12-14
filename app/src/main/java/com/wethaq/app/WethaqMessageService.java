@@ -8,7 +8,6 @@ import android.os.*;
 import androidx.core.app.NotificationCompat;
 import okhttp3.*;
 import org.json.*;
-import java.net.URLEncoder;
 import java.util.LinkedHashSet;
 import java.util.concurrent.TimeUnit;
 
@@ -50,7 +49,7 @@ public final class WethaqMessageService extends Service {
     }
 
     private Notification baseNotification(String text){return new NotificationCompat.Builder(this,SERVICE_CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_email).setContentTitle("وَثاق").setContentText(text).setOngoing(true).setCategory(NotificationCompat.CATEGORY_SERVICE).build();}
-    private void connect(){if(stopping)return;String token=getSharedPreferences("wethaq",MODE_PRIVATE).getString("token","");if(token.length()<10){scheduleReconnect();return;}try{String encoded=URLEncoder.encode(token,"UTF-8");Request r=new Request.Builder().url(WethaqConfig.WS+"?token="+encoded).build();socket=client.newWebSocket(r,new WebSocketListener(){@Override public void onOpen(WebSocket w,Response x){reconnectHandler.removeCallbacks(reconnectRunnable);reconnectDelayMs=3000;update("متصل — استقبال الرسائل والمكالمات والإجراءات فعال");syncPendingNotifications();}@Override public void onMessage(WebSocket w,String text){handle(text);}@Override public void onClosed(WebSocket w,int code,String reason){socket=null;scheduleReconnect();}@Override public void onFailure(WebSocket w,Throwable t,Response r){socket=null;scheduleReconnect();}});}catch(Exception e){scheduleReconnect();}}
+    private void connect(){if(stopping)return;String token=getSharedPreferences("wethaq",MODE_PRIVATE).getString("token","");if(token.length()<10){scheduleReconnect();return;}try{Request r=new Request.Builder().url(WethaqConfig.WS).header("Authorization","Bearer "+token).build();socket=client.newWebSocket(r,new WebSocketListener(){@Override public void onOpen(WebSocket w,Response x){reconnectHandler.removeCallbacks(reconnectRunnable);reconnectDelayMs=3000;update("متصل — استقبال الرسائل والمكالمات والإجراءات فعال");syncPendingNotifications();}@Override public void onMessage(WebSocket w,String text){handle(text);}@Override public void onClosed(WebSocket w,int code,String reason){socket=null;scheduleReconnect();}@Override public void onFailure(WebSocket w,Throwable t,Response r){socket=null;scheduleReconnect();}});}catch(Exception e){scheduleReconnect();}}
     private void scheduleReconnect(){if(stopping)return;reconnectHandler.removeCallbacks(reconnectRunnable);reconnectHandler.postDelayed(reconnectRunnable,reconnectDelayMs);reconnectDelayMs=Math.min(reconnectDelayMs*2,30000);}
     private void update(String text){NotificationManager nm=getSystemService(NotificationManager.class);if(nm!=null)nm.notify(FOREGROUND_ID,baseNotification(text));}
     private boolean firstTimeMessage(String id){if(id==null||id.isEmpty())return true;synchronized(seenMessageIds){if(seenMessageIds.contains(id))return false;if(seenMessageIds.size()>=256){java.util.Iterator<String> it=seenMessageIds.iterator();if(it.hasNext()){it.next();it.remove();}}seenMessageIds.add(id);return true;}}
