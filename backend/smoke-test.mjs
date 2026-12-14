@@ -83,6 +83,34 @@ await new Promise((resolve, reject) => {
   wsB.once('open', () => { clearTimeout(timer); resolve(); });
   wsB.once('error', reject);
 });
+
+// Two-account live delivery check: a new message must reach the receiver's open WebSocket.
+const realtimeText = `رسالة فورية لاختبار سرعة وثاق ${suffix}`;
+const realtimeMessageEvent = new Promise((resolve, reject) => {
+  const timer = setTimeout(() => reject(new Error('receiver did not receive message over WebSocket')), 5000);
+  const listener = data => {
+    try {
+      const event = JSON.parse(String(data));
+      if (event.event === 'message' && event.message?.body === realtimeText) {
+        clearTimeout(timer);
+        wsB.off('message', listener);
+        resolve(event);
+      }
+    } catch {}
+  };
+  wsB.on('message', listener);
+});
+const messagePushStartedAt = performance.now();
+const realtimeSent = await request('/api/messages', {
+  method: 'POST',
+  headers: { authorization: `Bearer ${a.body.token}` },
+  body: JSON.stringify({ to: b.body.user.wethaq_id, body: realtimeText })
+});
+assert(realtimeSent.response.status === 201 && realtimeSent.body.message?.body === realtimeText, 'realtime message send failed');
+const realtimeReceived = await realtimeMessageEvent;
+const realtimeMessageLatencyMs = Math.round(performance.now() - messagePushStartedAt);
+assert(realtimeReceived.message?.sender_wethaq_id === a.body.user.wethaq_id, 'realtime message sender mismatch');
+
 const wsEvent = new Promise((resolve, reject) => {
   const timer = setTimeout(() => reject(new Error('receiver did not receive call offer over WebSocket')), 5000);
   wsB.on('message', data => {
@@ -95,6 +123,7 @@ const wsEvent = new Promise((resolve, reject) => {
     } catch {}
   });
 });
+const callSignalStartedAt = performance.now();
 const callOffer = await request('/api/calls/signal', {
   method: 'POST',
   headers: { authorization: `Bearer ${a.body.token}` },
@@ -102,6 +131,7 @@ const callOffer = await request('/api/calls/signal', {
 });
 assert(callOffer.response.status === 201 && callOffer.body.id, 'call offer signaling failed');
 const receivedOffer = await wsEvent;
+const callSignalLatencyMs = Math.round(performance.now() - callSignalStartedAt);
 assert(receivedOffer.from?.wethaq_id === a.body.user.wethaq_id, 'call offer sender mismatch');
 assert(receivedOffer.payload?.includes('mock-offer'), 'call offer payload missing');
 const callAnswer = await request('/api/calls/signal', {
@@ -307,4 +337,6 @@ assert(complaintDelete.response.ok&&complaintDelete.body.deleted,'founder compla
 const complaintInboxAfterDelete=await request('/api/admin/complaints',{headers:{authorization:`Bearer ${founderAdminLogin.body.token}`}});
 assert(complaintInboxAfterDelete.response.ok&&!complaintInboxAfterDelete.body.complaints?.some(c=>c.id===complaintId),'deleted complaint remained in founder inbox');
 
+console.log('WETHAQ_REALTIME_MESSAGE_LATENCY_MS=' + realtimeMessageLatencyMs);
+console.log('WETHAQ_CALL_SIGNAL_LATENCY_MS=' + callSignalLatencyMs);
 console.log('WETHAQ_SMOKE_TEST_OK');
