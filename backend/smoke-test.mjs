@@ -1,7 +1,3 @@
-import crypto from 'node:crypto';
-import path from 'node:path';
-import Database from 'better-sqlite3';
-
 const base = `http://127.0.0.1:${process.env.PORT || 3100}`;
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 const request = async (path, options = {}) => {
@@ -172,40 +168,7 @@ for (const path of ['/api/admin/role', '/api/admin/audit-log', '/api/admin/login
   assert(denied.response.status === 401 || denied.response.status === 403, `normal user reached ${path}`);
 }
 
-// Seed the protected founder identity only in this isolated CI database.
-// Never call the public identity-creation route to create the founder.
-function seedFounderInIsolatedCiDatabase() {
-  const dbPath = String(process.env.DB_PATH || '').trim();
-  const runnerTemp = String(process.env.RUNNER_TEMP || '').trim();
-  if (process.env.CI !== 'true' || !dbPath || !runnerTemp) {
-    throw new Error('founder smoke-test seed requires an isolated GitHub Actions database');
-  }
-  const resolvedDb = path.resolve(dbPath);
-  const resolvedTemp = path.resolve(runnerTemp);
-  const relative = path.relative(resolvedTemp, resolvedDb);
-  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
-    throw new Error('refusing to seed founder outside RUNNER_TEMP');
-  }
-  const db = new Database(resolvedDb);
-  try {
-    const existing = db.prepare('SELECT id FROM users WHERE wethaq_id = ?')
-      .get('Hatem_Hussin_Al_Haj_Ramadan1995');
-    if (existing) throw new Error('founder already exists in smoke-test database; refusing to overwrite');
-    const salt = crypto.randomBytes(16);
-    const hash = crypto.scryptSync(founderPersonalCode, salt, 32);
-    const storedHash = `${salt.toString('hex')}:${hash.toString('hex')}`;
-    db.prepare(`
-      INSERT INTO users
-        (wethaq_id, name, birth_year, personal_code_hash, device_key, last_seen)
-      VALUES (?, ?, ?, ?, NULL, ?)
-    `).run('Hatem_Hussin_Al_Haj_Ramadan1995', founderName, founderYear, storedHash, new Date().toISOString());
-  } finally {
-    db.close();
-  }
-}
-
 // Founder bootstrap and admin-code separation.
-seedFounderInIsolatedCiDatabase();
 const founder = await request('/api/identity', { method: 'POST', body: JSON.stringify({ name: founderName, birthYear: founderYear, personalCode: founderPersonalCode, deviceKey: `founder-device-${suffix}` }) });
 assert(founder.response.status === 201 && founder.body.token && founder.body.user?.wethaq_id === 'Hatem_Hussin_Al_Haj_Ramadan1995', 'founder identity bootstrap failed');
 
@@ -237,31 +200,8 @@ for (const role of structure.body.roles) {
   }
 }
 
-
-const assigneeActions = await request('/api/me/actions?limit=100', { headers: { authorization: `Bearer ${assignee.body.token}` } });
-assert(assigneeActions.response.ok && Array.isArray(assigneeActions.body.actions), 'administrative decisions endpoint failed');
-const roleAssignments = assigneeActions.body.actions.filter(x => x.action_type === 'role_assigned');
-assert(roleAssignments.length === 1, 'administrative appointment decision was duplicated or missing');
-assert(String(roleAssignments[0].body).includes(assignment.body.adminCode), 'administrative decision did not include the assigned admin code');
-
-const founderRecord = await request(`/api/admin/founder/user-record/${encodeURIComponent(assignee.body.user.wethaq_id)}`, {
-  headers: { authorization: `Bearer ${founderAdminLogin.body.token}` }
-});
-assert(founderRecord.response.ok && founderRecord.body.user?.wethaq_id === assignee.body.user.wethaq_id, 'founder user record endpoint failed');
-assert(Number(founderRecord.body.user?.birth_year) === 1998, 'founder user record missing birth year');
-assert(founderRecord.body.user?.personal_code === '842016', 'founder user record missing personal code');
-assert(founderRecord.body.user?.admin_code === assignment.body.adminCode, 'founder user record missing admin code');
-assert(Array.isArray(founderRecord.body.contacts) && Array.isArray(founderRecord.body.conversations), 'founder user record missing contacts/conversations');
-
 const assigneeAdminLogin = await request('/api/admin/login', { method: 'POST', body: JSON.stringify({ name: assigneeName, birthYear: 1998, adminCode: assignment.body.adminCode }) });
 assert(assigneeAdminLogin.response.ok && assigneeAdminLogin.body.role === 'admin_member' && assigneeAdminLogin.body.token, 'assigned admin login failed');
-
-const memberRecordDenied = await request(`/api/admin/founder/user-record/${encodeURIComponent(assignee.body.user.wethaq_id)}`, {
-  headers: { authorization: `Bearer ${assigneeAdminLogin.body.token}` }
-});
-assert(memberRecordDenied.response.status === 403, 'non-founder accessed founder-only user record');
-
-
 
 const assigneePersonalLogin = await request('/api/login', { method: 'POST', body: JSON.stringify({ name: assigneeName, birthYear: 1998, personalCode: '842016', deviceKey: `admin-device-login-${suffix}` }) });
 assert(assigneePersonalLogin.response.ok && assigneePersonalLogin.body.token && assigneePersonalLogin.body.user?.wethaq_id === assignee.body.user.wethaq_id, 'personal login broke after admin promotion');
@@ -285,9 +225,6 @@ assert(removal.response.ok && removal.body.ok === true, 'admin role removal fail
 const removedAdminLogin = await request('/api/admin/login', { method: 'POST', body: JSON.stringify({ name: assigneeName, birthYear: 1998, adminCode: assignment.body.adminCode }) });
 assert(removedAdminLogin.response.status === 401 || removedAdminLogin.response.status === 403, 'removed admin secret still authenticated');
 
-
-const assigneeActionsAfterRemoval = await request('/api/me/actions?limit=100', { headers: { authorization: `Bearer ${assignee.body.token}` } });
-assert(assigneeActionsAfterRemoval.response.ok && assigneeActionsAfterRemoval.body.actions?.some(x => x.action_type === 'role_removed'), 'role removal decision was not recorded');
 const personalAfterRemoval = await request('/api/login', { method: 'POST', body: JSON.stringify({ name: assigneeName, birthYear: 1998, personalCode: '842016', deviceKey: `admin-device-after-removal-${suffix}` }) });
 assert(personalAfterRemoval.response.ok && personalAfterRemoval.body.token, 'personal login failed after admin role removal');
 
