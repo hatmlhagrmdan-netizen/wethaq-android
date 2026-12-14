@@ -52,13 +52,13 @@ public final class PublicAdministrationActivity extends Activity {
         TextView n=text((roleIcon==null||roleIcon.isEmpty()?"👤":roleIcon)+" "+roleLabel+" — "+name,18,Color.WHITE);
         n.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         details.addView(n);
-        details.addView(text("🆔 "+id,13,Color.LTGRAY));
+        if(id!=null&&!id.trim().isEmpty()&&!"غير متوفر".equals(id))details.addView(text("🆔 "+id,13,Color.LTGRAY));
         details.addView(text("📅 تولي المنصب: "+appointedAt,13,Color.LTGRAY));
         if(appointedBy!=null&&!appointedBy.isEmpty())details.addView(text("👑 عيّنه: "+appointedBy,13,Color.LTGRAY));
 
         row.addView(details,new LinearLayout.LayoutParams(0,-2,1));
         String token=getSharedPreferences("wethaq",MODE_PRIVATE).getString("token","");
-        if(!token.isEmpty()&&!id.isEmpty())WethaqUi.loadAvatar(id,token,avatar);
+        if(!token.isEmpty()&&id!=null&&!id.trim().isEmpty()&&!"غير متوفر".equals(id))WethaqUi.loadAvatar(id,token,avatar);
         return row;
     }
 

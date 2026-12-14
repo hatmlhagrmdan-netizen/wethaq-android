@@ -297,6 +297,8 @@ public final class WethaqUi{
         loadAvatarDrawable(id,token,d->view.post(()->view.setImageDrawable(d)));
     }
 
+    public static void invalidateAvatar(String id){if(id!=null&&!id.trim().isEmpty())AVATAR_CACHE.remove(id);}
+
     private interface DrawableConsumer{void accept(Drawable d);}
 
     private static void loadAvatarDrawable(String id,String token,DrawableConsumer consumer){

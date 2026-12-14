@@ -90,6 +90,7 @@ public final class WethaqMessageService extends Service {
                 if(a==null)return;
                 int actionId=a.optInt("id",0);String title=a.optString("title","إجراء إداري");String body=a.optString("body","تم اتخاذ إجراء على حسابك.");String actor=a.optString("actor_name","");
                 showActionNotification(title,actor,body,actionId);
+                if(actionId>0){java.util.ArrayList<Integer> acknowledged=new java.util.ArrayList<>();acknowledged.add(actionId);acknowledgeActions(acknowledged);}
             }else if("call".equals(event)){
                 JSONObject from=o.optJSONObject("from");String id=from==null?"":from.optString("wethaq_id","");String name=from==null?"مستخدم":from.optString("name","مستخدم");String type=o.optString("type","");String payload=o.optString("payload","");publishCallSignal(id,type,payload,o.optLong("signal_id",0));
                 if("offer".equals(type)&&!id.isEmpty())showIncomingCall(id,name,!payload.contains("m=video"),payload);
