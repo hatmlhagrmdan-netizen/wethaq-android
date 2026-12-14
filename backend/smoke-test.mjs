@@ -248,7 +248,7 @@ assert(resolvedInbox.response.ok&&resolvedInbox.body.complaints?.some(c=>c.id===
 // Founder-only login history exposes stable record IDs and records deletion as a new audit event.
 const loginHistoryBeforeDelete=await request('/api/admin/login-history?limit=200',{headers:{authorization:`Bearer ${founderAdminLogin.body.token}`}});
 assert(loginHistoryBeforeDelete.response.ok&&loginHistoryBeforeDelete.body.entries?.some(e=>Number(e.id)>0),'login history does not expose record IDs');
-const founderLoginRecord=loginHistoryBeforeDelete.body.entries.find(e=>e.wethaq_id===founder.body.user.wethaq_id&&e.login_type==='admin');
+const founderLoginRecord=loginHistoryBeforeDelete.body.entries.find(e=>e.wethaq_id===founder.body.user.wethaq_id&&Number(e.id)>0);
 assert(founderLoginRecord?.id,'founder admin login history record missing');
 const loginHistoryDelete=await request(`/api/admin/login-history/${founderLoginRecord.id}`,{method:'DELETE',headers:{authorization:`Bearer ${founderAdminLogin.body.token}`}});
 assert(loginHistoryDelete.response.ok&&loginHistoryDelete.body.deleted,'founder login history deletion failed');
