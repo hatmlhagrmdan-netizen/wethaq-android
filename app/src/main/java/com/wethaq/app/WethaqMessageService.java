@@ -22,6 +22,7 @@ public final class WethaqMessageService extends Service {
     private static final String LIVE_MESSAGE_ACTION="com.wethaq.MESSAGE_RECEIVED";
     private static final String CALL_SIGNAL_ACTION="com.wethaq.CALL_SIGNAL";
     private final LinkedHashSet<String> seenMessageIds=new LinkedHashSet<>();
+    private final LinkedHashSet<String> seenActionIds=new LinkedHashSet<>();
     private OkHttpClient client;
     private WebSocket socket;
     private boolean stopping;
@@ -52,6 +53,7 @@ public final class WethaqMessageService extends Service {
     private void connect(){if(stopping)return;String token=getSharedPreferences("wethaq",MODE_PRIVATE).getString("token","");if(token.length()<10){scheduleReconnect();return;}try{Request r=new Request.Builder().url(WethaqConfig.WS).header("Authorization","Bearer "+token).build();socket=client.newWebSocket(r,new WebSocketListener(){@Override public void onOpen(WebSocket w,Response x){reconnectHandler.removeCallbacks(reconnectRunnable);reconnectDelayMs=3000;update("متصل — استقبال الرسائل والمكالمات والإجراءات فعال");syncPendingNotifications();}@Override public void onMessage(WebSocket w,String text){handle(text);}@Override public void onClosed(WebSocket w,int code,String reason){socket=null;scheduleReconnect();}@Override public void onFailure(WebSocket w,Throwable t,Response r){socket=null;scheduleReconnect();}});}catch(Exception e){scheduleReconnect();}}
     private void scheduleReconnect(){if(stopping)return;reconnectHandler.removeCallbacks(reconnectRunnable);reconnectHandler.postDelayed(reconnectRunnable,reconnectDelayMs);reconnectDelayMs=Math.min(reconnectDelayMs*2,30000);}
     private void update(String text){NotificationManager nm=getSystemService(NotificationManager.class);if(nm!=null)nm.notify(FOREGROUND_ID,baseNotification(text));}
+    private boolean firstTimeAction(String id){synchronized(seenActionIds){if(seenActionIds.contains(id))return false;if(seenActionIds.size()>=256){java.util.Iterator<String> it=seenActionIds.iterator();if(it.hasNext()){it.next();it.remove();}}seenActionIds.add(id);return true;}}
     private boolean firstTimeMessage(String id){if(id==null||id.isEmpty())return true;synchronized(seenMessageIds){if(seenMessageIds.contains(id))return false;if(seenMessageIds.size()>=256){java.util.Iterator<String> it=seenMessageIds.iterator();if(it.hasNext()){it.next();it.remove();}}seenMessageIds.add(id);return true;}}
     private void publishLiveMessage(String senderId,String senderName){if(senderId==null||senderId.isEmpty())return;Intent live=new Intent(LIVE_MESSAGE_ACTION);live.setPackage(getPackageName());live.putExtra("sender_wethaq_id",senderId);live.putExtra("sender_name",senderName==null?"مستخدم":senderName);sendBroadcast(live);}
     private void showMissedCallNotification(String senderId,String senderName){
@@ -89,6 +91,7 @@ public final class WethaqMessageService extends Service {
                 JSONObject a=o.optJSONObject("action");
                 if(a==null)return;
                 int actionId=a.optInt("id",0);String title=a.optString("title","إجراء إداري");String body=a.optString("body","تم اتخاذ إجراء على حسابك.");String actor=a.optString("actor_name","");
+                if(actionId>0&&!firstTimeAction(String.valueOf(actionId)))return;
                 showActionNotification(title,actor,body,actionId);
                 if(actionId>0){java.util.ArrayList<Integer> acknowledged=new java.util.ArrayList<>();acknowledged.add(actionId);acknowledgeActions(acknowledged);}
             }else if("call".equals(event)){

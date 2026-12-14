@@ -128,7 +128,7 @@ public final class ShamCashPaymentActivity extends Activity {
         Button copyNote=button("نسخ ملاحظة التحويل");invoiceCard.addView(copyNote);copyNote.setOnClickListener(v->copy("ملاحظة التحويل",note));
         invoiceCard.addView(text("تنتهي الفاتورة: "+order.optString("expiresAt",""),13,Color.LTGRAY));
         invoiceCard.addView(text("حوّل المبلغ إلى العنوان أعلاه، واكتب ملاحظة التحويل كما هي. أرسل رقم العملية بعد إتمام التحويل.",14,Color.WHITE));
-        transactionField=field("رقم عملية التحويل في شام كاش");transactionField.setInputType(InputType.TYPE_CLASS_NUMBER);
+        transactionField=field("رقم عملية التحويل في شام كاش");transactionField.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
         String transaction=order.optString("transactionId","");if(!transaction.isEmpty())transactionField.setText(transaction);
         invoiceCard.addView(transactionField);
         submitButton=button("إرسال رقم العملية للمراجعة");invoiceCard.addView(submitButton);
@@ -140,7 +140,7 @@ public final class ShamCashPaymentActivity extends Activity {
     private void submitTransaction(){
         if(orderId<1||transactionField==null)return;
         String transaction=transactionField.getText().toString().trim();
-        if(!transaction.matches("[0-9]{5,32}")){toast("أدخل رقم العملية المكوّن من 5 إلى 32 رقمًا.");return;}
+        if(!transaction.matches("[A-Za-z0-9_-]{5,64}")){toast("أدخل رقم العملية كما يظهر في إيصال شام كاش.");return;}
         try{
             JSONObject data=new JSONObject().put("transactionId",transaction);
             request("POST","/api/payments/shamcash/orders/"+orderId+"/submit",data.toString(),(code,raw)->{

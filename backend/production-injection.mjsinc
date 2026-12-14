@@ -182,6 +182,8 @@ app.get('/api/payments/shamcash/plans',auth,(req,res)=>{
 });
 app.post('/api/payments/shamcash/orders',auth,(req,res)=>{
  if(!shamCashAddressValid)return res.status(503).json({error:'shamcash_receiver_not_configured'});
+ if(!rateLimit(`shamcash-order:${req.user.sub}`,5,24*60*60*1000))return res.status(429).json({error:'too_many_payment_orders'});
+ db.prepare("UPDATE shamcash_payment_orders SET status='expired' WHERE user_id=? AND status='awaiting_transfer' AND expires_at<=?").run(Number(req.user.sub),now());
  const role=String(req.body?.role||'').trim();
  if(!ADMIN_POLICY[role]||role==='founder')return res.status(400).json({error:'invalid_subscription_role'});
  const plan=db.prepare('SELECT price_syp,enabled FROM shamcash_subscription_plans WHERE role=?').get(role);
@@ -208,8 +210,8 @@ app.get('/api/payments/shamcash/orders/:id',auth,(req,res)=>{
 });
 app.post('/api/payments/shamcash/orders/:id/claim',auth,(req,res)=>{const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:'invalid_order_id'});const row=db.prepare('SELECT id,status,claim_code FROM shamcash_payment_orders WHERE id=? AND user_id=?').get(id,Number(req.user.sub));if(!row)return res.status(404).json({error:'payment_order_not_found'});if(row.status!=='paid')return res.status(409).json({error:'payment_not_approved'});if(!row.claim_code)return res.json({ok:true,claimed:true,alreadyClaimed:true});db.prepare('UPDATE shamcash_payment_orders SET claim_code=NULL,claim_code_claimed_at=? WHERE id=? AND user_id=? AND claim_code IS NOT NULL').run(now(),id,Number(req.user.sub));return res.json({ok:true,claimed:true});});
 app.post('/api/payments/shamcash/orders/:id/submit',auth,(req,res)=>{
- const id=Number(req.params.id),transactionId=String(req.body?.transactionId||'').trim();
- if(!Number.isSafeInteger(id)||id<1||!/^[0-9]{5,32}$/.test(transactionId))return res.status(400).json({error:'invalid_transaction_id'});
+ const id=Number(req.params.id),transactionId=String(req.body?.transactionId||'').trim().toUpperCase();
+ if(!Number.isSafeInteger(id)||id<1||!/^[A-Za-z0-9_-]{5,64}$/.test(transactionId))return res.status(400).json({error:'invalid_transaction_id'});
  const row=db.prepare('SELECT * FROM shamcash_payment_orders WHERE id=? AND user_id=?').get(id,Number(req.user.sub));
  if(!row)return res.status(404).json({error:'payment_order_not_found'});
  if(row.status!=='awaiting_transfer')return res.status(409).json({error:'payment_order_not_awaiting_transfer'});
