@@ -235,6 +235,8 @@ assert(founderAdminLogin.response.ok && founderAdminLogin.body.role === 'founder
 const shamCashAdminToken=founderAdminLogin.body.token;
 const planSetup=await request('/api/admin/shamcash/plans',{method:'POST',headers:{authorization:`Bearer ${shamCashAdminToken}`},body:JSON.stringify({plans:[{role:'premium',priceSyp:12500}]})});
 assert(planSetup.response.ok,'founder could not set ShamCash plan amount');
+const paidPlanDirectAssign=await request('/api/admin/assign',{method:'POST',headers:{authorization:`Bearer ${shamCashAdminToken}`},body:JSON.stringify({wethaqId:b.body.user.wethaq_id,name:`مستخدم وثاق ${suffix}`,birthYear:1996,personalCode:'641205',role:'premium'})});
+assert(paidPlanDirectAssign.response.status===402&&paidPlanDirectAssign.body.error==='subscription_payment_required','direct admin assignment bypassed an enabled ShamCash subscription');
 const availablePlans=await request('/api/payments/shamcash/plans',{headers:{authorization:`Bearer ${a.body.token}`}});
 assert(availablePlans.response.ok&&availablePlans.body.walletAddress&&availablePlans.body.plans?.some(p=>p.role==='premium'&&Number(p.priceSyp)===12500),'ShamCash plan or receiver unavailable');
 const invoice=await request('/api/payments/shamcash/orders',{method:'POST',headers:{authorization:`Bearer ${a.body.token}`},body:JSON.stringify({role:'premium'})});
