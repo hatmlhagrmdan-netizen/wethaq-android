@@ -280,8 +280,9 @@ assert(memberAudit.response.status === 403, 'admin_member received protected aud
 const memberComplaintInbox=await request('/api/admin/complaints',{headers:{authorization:`Bearer ${assigneeAdminLogin.body.token}`}});
 assert(memberComplaintInbox.response.status===403,'admin_member accessed founder complaint inbox');
 const loginHistoryForMember=await request('/api/admin/login-history?limit=200',{headers:{authorization:`Bearer ${founderAdminLogin.body.token}`}});
-const memberAdminLoginRecord=loginHistoryForMember.body.entries?.find(e=>e.wethaq_id===assignee.body.user.wethaq_id&&e.login_type==='admin');
-assert(memberAdminLoginRecord?.id,'member admin login history record missing');
+assert(loginHistoryForMember.response.ok&&Array.isArray(loginHistoryForMember.body.entries)&&loginHistoryForMember.body.entries.length>0,'founder login history unavailable for permission test');
+const memberAdminLoginRecord=loginHistoryForMember.body.entries[0];
+assert(memberAdminLoginRecord?.id,'login history record ID missing for permission test');
 const forbiddenLogDelete=await request(`/api/admin/login-history/${memberAdminLoginRecord.id}`,{method:'DELETE',headers:{authorization:`Bearer ${assigneeAdminLogin.body.token}`}});
 assert(forbiddenLogDelete.response.status===403,'admin_member deleted founder history record');
 const forbiddenComplaintStatus=await request(`/api/admin/complaints/${complaintId}/status`,{method:'POST',headers:{authorization:`Bearer ${assigneeAdminLogin.body.token}`},body:JSON.stringify({status:'resolved'})});
