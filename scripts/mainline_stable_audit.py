@@ -15,6 +15,7 @@ def read(path: str) -> str:
 
 
 build = read("app/build.gradle")
+root_build = read("build.gradle")
 build_info = read("app/src/main/java/com/wethaq/app/BuildInfo.java")
 video_call = read("app/src/main/java/com/wethaq/app/VideoCallActivity.java")
 main = read("app/src/main/java/com/wethaq/app/MainActivity.java")
@@ -28,6 +29,9 @@ app_lifecycle = read("app/src/main/java/com/wethaq/app/WethaqApp.java")
 admin = read("app/src/main/java/com/wethaq/app/AdminAccessActivity.java")
 public_admin = read("app/src/main/java/com/wethaq/app/PublicAdministrationActivity.java")
 manifest = read("app/src/main/AndroidManifest.xml")
+
+if "id 'com.android.application' version '8.9.1' apply false" not in root_build:
+    errors.append("Android Gradle Plugin 8.9.1 is required for API 36")
 
 for needle, message in [
     ("applicationId 'com.wethaq.app'", "applicationId changed or missing"),
@@ -63,6 +67,14 @@ if "if(!cleaned&&!remoteDescriptionSet)" in video_call:
 
 if '"ws": "8.23.2"' not in backend_package:
     errors.append("WebSocket dependency must remain pinned to patched ws 8.23.2")
+if "function receiver(to,res,requesterId=0)" not in server or "self_target_not_allowed" not in server:
+    errors.append("backend must reject self-directed operations with an explicit response")
+if "receiver(to,res,req.user.sub)" not in server:
+    errors.append("backend receiver helper must validate requester identity")
+if "maxPayload:64*1024,perMessageDeflate:false" not in server:
+    errors.append("WebSocket server must disable compression and cap inbound frames at 64 KiB")
+if "payload.length>65536" not in server or "too_many_signals" not in server:
+    errors.append("call signaling must enforce payload and rate limits")
 
 if re.search(r"storePassword\s+['\"]|keyPassword\s+['\"]|-----BEGIN (RSA|EC|PRIVATE) KEY-----", build):
     errors.append("hardcoded production signing credential material detected in Gradle configuration")
@@ -182,7 +194,9 @@ for needle, message in [
     ("actions/setup-node@v5", "Node setup pin missing"),
     ("node-version: '22.23.2'", "Node 22.23.2 pin missing"),
     ("gradle/actions/setup-gradle@v5", "Gradle setup action pin missing"),
-    ("gradle-version: '8.9'", "Gradle 8.9 pin missing"),
+    ("gradle-version: '8.11.1'", "Gradle 8.11.1 pin missing"),
+    ("lintCi", "CI lint gate missing"),
+    ("actions/upload-artifact@v6", "artifact publication action v6 missing"),
     ("assembleCi", "CI assemble gate missing"),
     ("bundleCi", "CI AAB build gate missing"),
     ("assembleRelease", "production APK build gate missing"),
