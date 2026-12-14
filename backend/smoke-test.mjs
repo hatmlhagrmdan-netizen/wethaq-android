@@ -168,9 +168,9 @@ assert(contactListBeforeDelete.response.ok&&contactListBeforeDelete.body.contact
 const contactDelete=await request(`/api/contacts/${encodeURIComponent(b.body.user.wethaq_id)}`,{method:'DELETE',headers:{authorization:`Bearer ${a.body.token}`}});
 assert(contactDelete.response.ok&&contactDelete.body.ok&&contactDelete.body.removed===true,'authenticated contact deletion failed');
 const aContactsAfterDelete=await request('/api/contacts',{headers:{authorization:`Bearer ${a.body.token}`}});
-assert(aContactsAfterDelete.response.ok&&!aContactsAfterDelete.body.contacts?.some(c=>c.wethaq_id===b.body.user.wethaq_id),'deleted contact remained in the requester's list');
+assert(aContactsAfterDelete.response.ok&&!aContactsAfterDelete.body.contacts?.some(c=>c.wethaq_id===b.body.user.wethaq_id),'deleted contact remained in the requester’s list');
 const bContactsAfterDelete=await request('/api/contacts',{headers:{authorization:`Bearer ${b.body.token}`}});
-assert(bContactsAfterDelete.response.ok&&bContactsAfterDelete.body.contacts?.some(c=>c.wethaq_id===a.body.user.wethaq_id),'one-sided contact deletion changed the other account's contact list');
+assert(bContactsAfterDelete.response.ok&&bContactsAfterDelete.body.contacts?.some(c=>c.wethaq_id===a.body.user.wethaq_id),'one-sided contact deletion changed the other account’s contact list');
 const historyAfterContactDelete=await request(`/api/messages/${encodeURIComponent(b.body.user.wethaq_id)}`,{headers:{authorization:`Bearer ${a.body.token}`}});
 assert(historyAfterContactDelete.response.ok&&historyAfterContactDelete.body.messages?.some(m=>m.id===sent.body.message.id),'contact deletion removed server message history');
 const aContactsAfterHistory=await request('/api/contacts',{headers:{authorization:`Bearer ${a.body.token}`}});
