@@ -186,7 +186,7 @@ public final class VideoCallActivity extends Activity {
             if(!audioOnly)builder.setVideoEncoderFactory(new DefaultVideoEncoderFactory(egl.getEglBaseContext(),true,true)).setVideoDecoderFactory(new DefaultVideoDecoderFactory(egl.getEglBaseContext()));
             factory=builder.createPeerConnectionFactory();createPeer();startLocal();showInCallControls();
             if(incomingOffer!=null&&!incomingOffer.trim().isEmpty()&&!isInitiator())handler.post(()->handle("offer",incomingOffer));
-            callIo.scheduleWithFixedDelay(this::pollSignals,0,1500,TimeUnit.MILLISECONDS);callTimeout=()->{if(!cleaned&&!remoteDescriptionSet){shouldRecordMissed=true;fail("تعذر تثبيت اتصال المكالمة خلال المهلة");}};handler.postDelayed(callTimeout,25000);
+            callIo.scheduleWithFixedDelay(this::pollSignals,0,1500,TimeUnit.MILLISECONDS);callTimeout=()->{if(!cleaned&&!callEstablished){shouldRecordMissed=true;fail("تعذر تثبيت اتصال المكالمة خلال المهلة");}};handler.postDelayed(callTimeout,25000);
             if(isInitiator()&&(incomingOffer==null||incomingOffer.trim().isEmpty()))sendOffer();
             status.setText(isIncoming()?"جاري توصيل المكالمة…":(isInitiator()?"جاري الاتصال بالطرف الآخر…":"بانتظار اتصال الطرف الآخر…"));
         }catch(Throwable e){fail("تعذر بدء المكالمة: "+(e.getMessage()==null?"خطأ WebRTC":e.getMessage()));}
