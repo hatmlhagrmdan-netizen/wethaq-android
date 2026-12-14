@@ -71,6 +71,8 @@ if "function receiver(to,res,requesterId=0)" not in server or "self_target_not_a
     errors.append("backend must reject self-directed operations with an explicit response")
 if "receiver(to,res,req.user.sub)" not in server:
     errors.append("backend receiver helper must validate requester identity")
+if '.header("Authorization","Bearer "+token)' not in message_service or "request.headers?.authorization" not in server:
+    errors.append("Android WebSocket authentication must use the Authorization header")
 if "maxPayload:64*1024,perMessageDeflate:false" not in server:
     errors.append("WebSocket server must disable compression and cap inbound frames at 64 KiB")
 if "payload.length>65536" not in server or "too_many_signals" not in server:
