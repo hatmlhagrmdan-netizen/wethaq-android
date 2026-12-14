@@ -161,6 +161,23 @@ const endedFeed = await request(`/api/calls/history/${encodeURIComponent(b.body.
 assert(endedFeed.response.ok && !endedFeed.body.calls?.some(c => c.call_id === endedCallId), 'ended call incorrectly appeared as missed');
 
 
+// Contact deletion removes only the current user's link, not the other user's saved contact.
+// Opening an existing conversation must not silently recreate a contact that the user deleted.
+const contactListBeforeDelete=await request('/api/contacts',{headers:{authorization:`Bearer ${a.body.token}`}});
+assert(contactListBeforeDelete.response.ok&&contactListBeforeDelete.body.contacts?.some(c=>c.wethaq_id===b.body.user.wethaq_id),'contact missing before delete regression');
+const contactDelete=await request(`/api/contacts/${encodeURIComponent(b.body.user.wethaq_id)}`,{method:'DELETE',headers:{authorization:`Bearer ${a.body.token}`}});
+assert(contactDelete.response.ok&&contactDelete.body.ok&&contactDelete.body.removed===true,'authenticated contact deletion failed');
+const aContactsAfterDelete=await request('/api/contacts',{headers:{authorization:`Bearer ${a.body.token}`}});
+assert(aContactsAfterDelete.response.ok&&!aContactsAfterDelete.body.contacts?.some(c=>c.wethaq_id===b.body.user.wethaq_id),'deleted contact remained in requester's list');
+const bContactsAfterDelete=await request('/api/contacts',{headers:{authorization:`Bearer ${b.body.token}`}});
+assert(bContactsAfterDelete.response.ok&&bContactsAfterDelete.body.contacts?.some(c=>c.wethaq_id===a.body.user.wethaq_id),'one-sided contact deletion removed the other user's contact');
+const historyAfterContactDelete=await request(`/api/messages/${encodeURIComponent(b.body.user.wethaq_id)}`,{headers:{authorization:`Bearer ${a.body.token}`}});
+assert(historyAfterContactDelete.response.ok&&historyAfterContactDelete.body.messages?.some(m=>m.id===sent.body.message.id),'contact deletion removed server message history');
+const aContactsAfterHistory=await request('/api/contacts',{headers:{authorization:`Bearer ${a.body.token}`}});
+assert(aContactsAfterHistory.response.ok&&!aContactsAfterHistory.body.contacts?.some(c=>c.wethaq_id===b.body.user.wethaq_id),'reading a conversation recreated a deleted contact');
+const unauthenticatedContactDelete=await request(`/api/contacts/${encodeURIComponent(b.body.user.wethaq_id)}`,{method:'DELETE'});
+assert(unauthenticatedContactDelete.response.status===401,'unauthenticated contact deletion was accepted');
+
 // Normal users must never reach protected administrative capabilities.
 // /api/admin/structure is intentionally public: it powers the public administration board.
 for (const path of ['/api/admin/role', '/api/admin/audit-log', '/api/admin/login-history', '/api/admin/position-history']) {
@@ -178,6 +195,34 @@ assert(founderCode.response.ok && typeof founderCode.body.adminCode === 'string'
 const founderAdminLogin = await request('/api/admin/login', { method: 'POST', body: JSON.stringify({ name: founderName, birthYear: founderYear, adminCode: founderCode.body.adminCode }) });
 assert(founderAdminLogin.response.ok && founderAdminLogin.body.role === 'founder' && founderAdminLogin.body.token, 'founder admin login failed');
 
+// Complaints must be stored only in the dedicated founder inbox, never as chat messages or contacts.
+const complaintText=`شكوى اختبار مستقلة ${suffix}`;
+const complaintSubmit=await request('/api/complaints',{method:'POST',headers:{authorization:`Bearer ${a.body.token}`},body:JSON.stringify({message:complaintText})});
+assert(complaintSubmit.response.status===201&&complaintSubmit.body.complaint_id,'complaint submission failed');
+const complaintId=complaintSubmit.body.complaint_id;
+const complaintInbox=await request('/api/admin/complaints',{headers:{authorization:`Bearer ${founderAdminLogin.body.token}`}});
+assert(complaintInbox.response.ok&&complaintInbox.body.complaints?.some(c=>c.id===complaintId&&c.message===complaintText&&c.status==='open'),'complaint was not saved in founder inbox');
+const complainantContacts=await request('/api/contacts',{headers:{authorization:`Bearer ${a.body.token}`}});
+assert(complainantContacts.response.ok&&!complainantContacts.body.contacts?.some(c=>c.wethaq_id===founder.body.user.wethaq_id),'submitting a complaint added founder to complainant contacts');
+const founderContacts=await request('/api/contacts',{headers:{authorization:`Bearer ${founder.body.token}`}});
+assert(founderContacts.response.ok&&!founderContacts.body.contacts?.some(c=>c.wethaq_id===a.body.user.wethaq_id),'submitting a complaint added complainant to founder contacts');
+const complaintChat=await request(`/api/messages/${encodeURIComponent(a.body.user.wethaq_id)}`,{headers:{authorization:`Bearer ${founder.body.token}`}});
+assert(complaintChat.response.ok&&!complaintChat.body.messages?.some(m=>m.body===complaintText),'complaint was also copied into founder chat');
+const normalComplaintInbox=await request('/api/admin/complaints',{headers:{authorization:`Bearer ${a.body.token}`}});
+assert(normalComplaintInbox.response.status===403,'normal user accessed founder complaint inbox');
+const complaintResolve=await request(`/api/admin/complaints/${complaintId}/status`,{method:'POST',headers:{authorization:`Bearer ${founderAdminLogin.body.token}`},body:JSON.stringify({status:'resolved'})});
+assert(complaintResolve.response.ok&&complaintResolve.body.status==='resolved','founder could not mark complaint resolved');
+const resolvedInbox=await request('/api/admin/complaints',{headers:{authorization:`Bearer ${founderAdminLogin.body.token}`}});
+assert(resolvedInbox.response.ok&&resolvedInbox.body.complaints?.some(c=>c.id===complaintId&&c.status==='resolved'),'complaint status was not persisted');
+
+// Founder-only login history exposes stable record IDs and records deletion as a new audit event.
+const loginHistoryBeforeDelete=await request('/api/admin/login-history?limit=200',{headers:{authorization:`Bearer ${founderAdminLogin.body.token}`}});
+assert(loginHistoryBeforeDelete.response.ok&&loginHistoryBeforeDelete.body.entries?.some(e=>Number(e.id)>0),'login history does not expose record IDs');
+const founderLoginRecord=loginHistoryBeforeDelete.body.entries.find(e=>e.wethaq_id===founder.body.user.wethaq_id&&e.login_type==='admin');
+assert(founderLoginRecord?.id,'founder admin login history record missing');
+const loginHistoryDelete=await request(`/api/admin/login-history/${founderLoginRecord.id}`,{method:'DELETE',headers:{authorization:`Bearer ${founderAdminLogin.body.token}`}});
+assert(loginHistoryDelete.response.ok&&loginHistoryDelete.body.deleted,'founder login history deletion failed');
+
 const badAdminCode = await request('/api/admin/login', { method: 'POST', body: JSON.stringify({ name: founderName, birthYear: founderYear, adminCode: '00000000' }) });
 assert(badAdminCode.response.status === 401 && badAdminCode.body.error === 'admin_invalid_code', 'wrong admin code was accepted');
 
@@ -188,6 +233,25 @@ assert(assignee.response.status === 201 && assignee.body.user?.wethaq_id, 'admin
 const assignment = await request('/api/admin/assign', { method: 'POST', headers: { authorization: `Bearer ${founderAdminLogin.body.token}` }, body: JSON.stringify({ wethaqId: assignee.body.user.wethaq_id, name: assigneeName, birthYear: 1998, personalCode: '842016', role: 'admin_member' }) });
 assert(assignment.response.status === 201 && assignment.body.adminCode && assignment.body.role === 'admin_member', 'admin assignment failed');
 assert(typeof assignment.body.adminCode === 'string' && assignment.body.adminCode.length >= 8, 'admin secret was not issued');
+
+// Founder can remove one position-history entry and one audit entry after explicit UI confirmation.
+const positionHistoryBeforeDelete=await request('/api/admin/position-history?limit=200',{headers:{authorization:`Bearer ${founderAdminLogin.body.token}`}});
+assert(positionHistoryBeforeDelete.response.ok,'founder position history was not accessible');
+const assignmentHistory=positionHistoryBeforeDelete.body.entries?.find(e=>e.wethaq_id===assignee.body.user.wethaq_id&&e.role==='admin_member');
+assert(assignmentHistory?.id,'assignment history entry missing stable ID');
+const positionDelete=await request(`/api/admin/position-history/${assignmentHistory.id}`,{method:'DELETE',headers:{authorization:`Bearer ${founderAdminLogin.body.token}`}});
+assert(positionDelete.response.ok&&positionDelete.body.deleted,'founder position history deletion failed');
+const positionHistoryAfterDelete=await request('/api/admin/position-history?limit=200',{headers:{authorization:`Bearer ${founderAdminLogin.body.token}`}});
+assert(positionHistoryAfterDelete.response.ok&&!positionHistoryAfterDelete.body.entries?.some(e=>e.id===assignmentHistory.id),'deleted position history entry remained visible');
+const auditBeforeDelete=await request('/api/admin/audit-log',{headers:{authorization:`Bearer ${founderAdminLogin.body.token}`}});
+assert(auditBeforeDelete.response.ok&&auditBeforeDelete.body.logs?.length,'founder audit log missing');
+const assignmentAudit=auditBeforeDelete.body.logs.find(e=>e.action==='assign'&&Number(e.target_user_id)===Number(assignee.body.user.id));
+assert(assignmentAudit?.id,'assignment audit entry missing stable ID');
+const auditDelete=await request(`/api/admin/audit-log/${assignmentAudit.id}`,{method:'DELETE',headers:{authorization:`Bearer ${founderAdminLogin.body.token}`}});
+assert(auditDelete.response.ok&&auditDelete.body.deleted,'founder audit entry deletion failed');
+const auditAfterDelete=await request('/api/admin/audit-log',{headers:{authorization:`Bearer ${founderAdminLogin.body.token}`}});
+assert(auditAfterDelete.response.ok&&!auditAfterDelete.body.logs?.some(e=>e.id===assignmentAudit.id)&&auditAfterDelete.body.logs?.some(e=>e.action==='audit_log_deleted'),'audit deletion was not hidden or was not itself audited');
+
 
 const structure = await request('/api/admin/structure');
 assert(structure.response.ok && Array.isArray(structure.body.roles), 'public admin structure failed');
@@ -213,6 +277,15 @@ const memberStructure = await request('/api/admin/structure', { headers: { autho
 assert(memberStructure.response.ok && Array.isArray(memberStructure.body.roles), 'public structure stopped working for admin member');
 const memberAudit = await request('/api/admin/audit-log', { headers: { authorization: `Bearer ${assigneeAdminLogin.body.token}` } });
 assert(memberAudit.response.status === 403, 'admin_member received protected audit access');
+const memberComplaintInbox=await request('/api/admin/complaints',{headers:{authorization:`Bearer ${assigneeAdminLogin.body.token}`}});
+assert(memberComplaintInbox.response.status===403,'admin_member accessed founder complaint inbox');
+const loginHistoryForMember=await request('/api/admin/login-history?limit=200',{headers:{authorization:`Bearer ${founderAdminLogin.body.token}`}});
+const memberAdminLoginRecord=loginHistoryForMember.body.entries?.find(e=>e.wethaq_id===assignee.body.user.wethaq_id&&e.login_type==='admin');
+assert(memberAdminLoginRecord?.id,'member admin login history record missing');
+const forbiddenLogDelete=await request(`/api/admin/login-history/${memberAdminLoginRecord.id}`,{method:'DELETE',headers:{authorization:`Bearer ${assigneeAdminLogin.body.token}`}});
+assert(forbiddenLogDelete.response.status===403,'admin_member deleted founder history record');
+const forbiddenComplaintStatus=await request(`/api/admin/complaints/${complaintId}/status`,{method:'POST',headers:{authorization:`Bearer ${assigneeAdminLogin.body.token}`},body:JSON.stringify({status:'resolved'})});
+assert(forbiddenComplaintStatus.response.status===403,'admin_member modified founder complaint');
 
 for (const role of ['admin_member', 'premium', 'supervisor']) {
   const protectedAttempt = await request('/api/admin/assign', { method: 'POST', headers: { authorization: `Bearer ${founderAdminLogin.body.token}` }, body: JSON.stringify({ wethaqId: founder.body.user.wethaq_id, role }) });
@@ -227,5 +300,10 @@ assert(removedAdminLogin.response.status === 401 || removedAdminLogin.response.s
 
 const personalAfterRemoval = await request('/api/login', { method: 'POST', body: JSON.stringify({ name: assigneeName, birthYear: 1998, personalCode: '842016', deviceKey: `admin-device-after-removal-${suffix}` }) });
 assert(personalAfterRemoval.response.ok && personalAfterRemoval.body.token, 'personal login failed after admin role removal');
+
+const complaintDelete=await request(`/api/admin/complaints/${complaintId}`,{method:'DELETE',headers:{authorization:`Bearer ${founderAdminLogin.body.token}`}});
+assert(complaintDelete.response.ok&&complaintDelete.body.deleted,'founder complaint deletion failed');
+const complaintInboxAfterDelete=await request('/api/admin/complaints',{headers:{authorization:`Bearer ${founderAdminLogin.body.token}`}});
+assert(complaintInboxAfterDelete.response.ok&&!complaintInboxAfterDelete.body.complaints?.some(c=>c.id===complaintId),'deleted complaint remained in founder inbox');
 
 console.log('WETHAQ_SMOKE_TEST_OK');
