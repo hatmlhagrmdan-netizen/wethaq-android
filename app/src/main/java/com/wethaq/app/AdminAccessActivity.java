@@ -136,7 +136,7 @@ public final class AdminAccessActivity extends Activity {
         return out.toString();
     }
     private void confirmDeleteHistoryRecord(String path,String title,long id,String details){
-        String endpoint=path.split("\\\\?")[0]+"/"+id;
+        int queryIndex=path.indexOf('?');String endpoint=(queryIndex>=0?path.substring(0,queryIndex):path)+"/"+id;
         new AlertDialog.Builder(this).setTitle("تأكيد حذف السجل")
             .setMessage("سيُحذف هذا السجل نهائيًا، وستُسجل عملية الحذف نفسها في سجل تدقيق جديد.\\n\\n"+details+"\\n\\nهل تريد المتابعة؟")
             .setPositiveButton("حذف السجل",(d,w)->requestStatus("DELETE",endpoint,null,adminToken,(code,body)->{
