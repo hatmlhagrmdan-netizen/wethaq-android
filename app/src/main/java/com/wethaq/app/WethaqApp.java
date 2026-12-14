@@ -48,7 +48,7 @@ public final class WethaqApp extends Application implements Application.Activity
         preserveAndRestoreContacts();
         prefs.registerOnSharedPreferenceChangeListener(prefListener);
         IntentFilter f=new IntentFilter("com.wethaq.MESSAGE_RECEIVED");
-        if(Build.VERSION.SDK_INT>=33)registerReceiver(messageReceiver,f,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(messageReceiver,f);
+        androidx.core.content.ContextCompat.registerReceiver(this,messageReceiver,f,androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
         registerActivityLifecycleCallbacks(this);
         syncContactsIfNeeded();
     }

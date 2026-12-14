@@ -1,119 +1,34 @@
-# دليل النشر والإصدار | Deployment & Release Guide
+# دليل بناء ونشر وَثاق
 
-## 🚀 خطوات الإصدار النهائي | Final Release Steps
+## مسار البناء المعتمد
 
-### الخطوة 1: تحضير المفاتيح والأسرار
-```bash
-# تحويل Keystore إلى Base64
-base64 -i wethaq-production.jks -o WETHAQ_KEYSTORE_BASE64.txt
-```
+يعمل `.github/workflows/finalize-v2.yml` على الدفع إلى `main`، وطلبات الدمج، والتشغيل اليدوي. طلبات الدمج تنفذ التحقق فقط؛ النشر الإنتاجي محصور بالدفع إلى `main` أو التشغيل اليدوي المحمي.
 
-### الخطوة 2: إعداد GitHub Secrets
-```
-REPOSITORY SETTINGS > SECRETS AND VARIABLES > ACTIONS
+تتضمن بوابة التحقق:
+1. فحص المصدر والتدقيق المعماري والأمني.
+2. تثبيت اعتماديات الخادم وتدقيق الثغرات المتوسطة والعالية وما فوقها.
+3. اختبارات الهوية والرمز الشخصي وتحديد المعدل والصلاحيات والطلبات غير الصالحة.
+4. بناء APK وAAB وتشغيل فحص الواجهة.
+5. تثبيت التطبيق وبدء النشاط الرئيسي على محاكي Android 16.
+6. التحقق من سلامة الحزم ونشر ملف اختبار مؤقت.
 
-✓ WETHAQ_KEYSTORE_BASE64
-✓ WETHAQ_KEYSTORE_PASSWORD
-✓ WETHAQ_KEY_ALIAS
-✓ WETHAQ_KEY_PASSWORD
-```
+تستخدم الحزمة إضافة بناء أندرويد `8.9.1` و`Gradle 8.11.1` مع `compileSdk 36` و`targetSdk 36`.
 
-### الخطوة 3: تشغيل مسار الإصدار الموقع
-```
-GitHub Actions > wethaq-release-verified > Run workflow
-```
+## أسرار بيئة الإنتاج
 
-### الخطوة 4: التحقق من النتائج
-```bash
-# التحقق من صحة APK
-unzip -t Wethaq-v1.0.0.apk
+تُحفظ مفاتيح التوقيع وكلمات المرور وبصمة الشهادة في بيئة GitHub المحمية باسم `production`، ولا تضاف إلى المستودع أو ملفات المصدر. يفشل الإصدار عند غيابها أو عدم تطابق بصمة الشهادة. لا تستخدم مفتاح تصحيح الأخطاء بدل مفتاح الإنتاج.
 
-# التحقق من التوقيع
-apksigner verify --verbose --print-certs Wethaq-v1.0.0.apk
+## ملفات الإنتاج
 
-# التحقق من البصمة
-sha256sum Wethaq-v1.0.0.apk
-```
+- APK: `app/build/outputs/apk/release/app-release.apk`
+- AAB: `app/build/outputs/bundle/release/app-release.aab`
+- البصمات: `SHA256SUMS.txt`
+- مصدر البناء: `PROVENANCE.txt`
 
-### الخطوة 5: نشر الإصدار
-```bash
-# إنشاء وسم الإصدار
-git tag -a v1.0.0 -m "Wethaq v1.0.0 - First Production Release"
-git push origin v1.0.0
+## خادم الإنتاج
 
-# نشر عبى GitHub Releases
-# Upload: Wethaq-v1.0.0.apk
-# Upload: wethaq-v1.0.0-sha256.txt
-```
+يعمل الخادم من `backend/production-start.mjs`، ويخزن قاعدة البيانات في وحدة التخزين الدائمة المركبة على `/data`. لا تحذف هذا المسار أو تعِد تهيئته أثناء النشر. لا تُعدّ عملية النشر مكتملة إلا بعد ظهور حالة نجاح نهائية في منصة الاستضافة.
 
----
+## حدود التحقق
 
-## 📋 متطلبات الخادم | Server Requirements
-
-```bash
-# التثبيت
-npm install
-
-# متغيرات البيئة
-export PORT=3100
-export WETHAQ_CORE_PORT=39091
-export JWT_SECRET="your-long-random-secret-here"
-export DB_PATH="./data/wethaq.db"
-export OWNER_WETHAQ_ID="Hatem_Hussin_Al_Haj_Ramadan1995"
-export NODE_ENV="production"
-
-# التشغيل
-node server-v7.js
-```
-
----
-
-## 📱 متطلبات المستخدم | User Requirements
-
-### الحد الأدنى
-- **الجهاز:** Android 6.0 (API 23)+
-- **الذاكرة:** 512 MB RAM
-- **التخزين:** 50 MB
-- **الاتصال:** WiFi أو 4G
-
-### الموصى به
-- **الجهاز:** Android 10+
-- **الذاكرة:** 2+ GB RAM
-- **التخزين:** 100 MB
-- **الاتصال:** WiFi 5G أو 4G LTE
-
----
-
-## 🔧 استكشاف الأخطاء | Troubleshooting
-
-### المشكلة: لا يتصل بالخادم
-**الحل:**
-- تحقق من عنوان IP الخادم
-- تأكد من تشغيل server-v7.js
-- تحقق من الاتصال بالإنترنت
-
-### المشكلة: فشل التوقيع
-**الحل:**
-- تحقق من Keystore
-- تحقق من كلمات المرور
-- تأكد من Java 17+
-
-### المشكلة: فشل الاختبار
-**الحل:**
-```bash
-cd backend
-npm run test:smoke
-node final-acceptance.mjs
-```
-
----
-
-## 📞 الدعم | Support
-
-**الأخطاء التقنية:** اتصل بفريق التطوير  
-**الأسئلة العامة:** اتصل عبر تطبيق وثاق  
-**الإبلاغ عن الأمان:** توصل سري مع المؤسس  
-
----
-
-*تم الإصدار: 2026-09-06*
+اختبار Android 16 الحالي يثبت التثبيت وبدء النشاط الرئيسي، وليس جميع مسارات الاستخدام أو عمل المكالمات بين جهازين فعليين. تبقى هذه التجارب اليدوية مطلوبة قبل إعلان الجاهزية الميدانية.

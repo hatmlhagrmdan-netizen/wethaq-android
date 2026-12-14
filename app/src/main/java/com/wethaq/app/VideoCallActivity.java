@@ -98,7 +98,7 @@ public final class VideoCallActivity extends Activity {
     }
 
     private boolean isIncoming(){return incomingOffer!=null&&!incomingOffer.trim().isEmpty();}
-    private void registerCallSignalReceiver(){IntentFilter f=new IntentFilter("com.wethaq.CALL_SIGNAL");if(Build.VERSION.SDK_INT>=33)registerReceiver(callSignalReceiver,f,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(callSignalReceiver,f);}
+    private void registerCallSignalReceiver(){IntentFilter f=new IntentFilter("com.wethaq.CALL_SIGNAL");androidx.core.content.ContextCompat.registerReceiver(this,callSignalReceiver,f,androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);}
     private void unregisterCallSignalReceiver(){try{unregisterReceiver(callSignalReceiver);}catch(Exception ignored){}}
 
 
@@ -107,7 +107,7 @@ public final class VideoCallActivity extends Activity {
         if(!audioOnly){
             remoteView=new SurfaceViewRenderer(this);localView=new SurfaceViewRenderer(this);
             root.addView(remoteView,new FrameLayout.LayoutParams(-1,-1));
-            FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(dp(120),dp(180),Gravity.RIGHT|Gravity.TOP);lp.setMargins(0,dp(76),dp(16),0);root.addView(localView,lp);
+            FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(dp(120),dp(180),Gravity.END|Gravity.TOP);lp.setMargins(0,dp(76),dp(16),0);root.addView(localView,lp);
         }else{
             TextView call=new TextView(this);call.setText("📞\nمكالمة صوتية\n"+String.valueOf(getIntent().getStringExtra("name")));call.setTextColor(Color.WHITE);call.setTextSize(25);call.setGravity(Gravity.CENTER);call.setTypeface(android.graphics.Typeface.DEFAULT,android.graphics.Typeface.BOLD);root.addView(call,new FrameLayout.LayoutParams(-1,-1));
         }
@@ -186,7 +186,7 @@ public final class VideoCallActivity extends Activity {
             if(!audioOnly)builder.setVideoEncoderFactory(new DefaultVideoEncoderFactory(egl.getEglBaseContext(),true,true)).setVideoDecoderFactory(new DefaultVideoDecoderFactory(egl.getEglBaseContext()));
             factory=builder.createPeerConnectionFactory();createPeer();startLocal();showInCallControls();
             if(incomingOffer!=null&&!incomingOffer.trim().isEmpty()&&!isInitiator())handler.post(()->handle("offer",incomingOffer));
-            callIo.scheduleWithFixedDelay(this::pollSignals,0,1500,TimeUnit.MILLISECONDS);callTimeout=()->{if(!cleaned&&!remoteDescriptionSet){shouldRecordMissed=true;fail("تعذر تثبيت اتصال المكالمة خلال المهلة");}};handler.postDelayed(callTimeout,25000);
+            callIo.scheduleWithFixedDelay(this::pollSignals,0,1500,TimeUnit.MILLISECONDS);callTimeout=()->{if(!cleaned&&!callEstablished){shouldRecordMissed=true;fail("تعذر تثبيت اتصال المكالمة خلال المهلة");}};handler.postDelayed(callTimeout,25000);
             if(isInitiator()&&(incomingOffer==null||incomingOffer.trim().isEmpty()))sendOffer();
             status.setText(isIncoming()?"جاري توصيل المكالمة…":(isInitiator()?"جاري الاتصال بالطرف الآخر…":"بانتظار اتصال الطرف الآخر…"));
         }catch(Throwable e){fail("تعذر بدء المكالمة: "+(e.getMessage()==null?"خطأ WebRTC":e.getMessage()));}

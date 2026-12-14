@@ -77,7 +77,7 @@ public final class WethaqUi{
         e.setHintTextColor(MUTED);
         e.setBackgroundResource(R.drawable.bg_wethaq_field);
         e.setPadding(dp(e,14),0,dp(e,14),0);
-        e.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);
+        e.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
         e.setMinHeight(dp(e,60));
         e.setSelectAllOnFocus(false);
     }
@@ -85,7 +85,7 @@ public final class WethaqUi{
     private static void styleText(Activity a,TextView t){
         if(t.getText()==null)return;
         t.setIncludeFontPadding(true);
-        if(t.getGravity()==0)t.setGravity(Gravity.CENTER_VERTICAL|Gravity.RIGHT);
+        if(t.getGravity()==0)t.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);
         String s=t.getText().toString().trim();
         if(s.isEmpty()||Boolean.TRUE.equals(t.getTag()))return;
 
@@ -161,29 +161,29 @@ public final class WethaqUi{
         if(Build.VERSION.SDK_INT>=21)portrait.setOutlineProvider(new ViewOutlineProvider(){
             @Override public void getOutline(View v,Outline o){o.setOval(0,0,v.getWidth(),v.getHeight());}
         });
-        FrameLayout.LayoutParams pp=new FrameLayout.LayoutParams(dp(shell,76),dp(shell,76),Gravity.RIGHT|Gravity.TOP);
+        FrameLayout.LayoutParams pp=new FrameLayout.LayoutParams(dp(shell,76),dp(shell,76),Gravity.END|Gravity.TOP);
         pp.setMargins(0,dp(shell,14),dp(shell,14),0);
         shell.addView(portrait,pp);
 
         LinearLayout text=new LinearLayout(a);
         text.setOrientation(LinearLayout.VERTICAL);
-        text.setGravity(Gravity.RIGHT);
+        text.setGravity(Gravity.END);
         TextView h=new TextView(a);
         h.setText(headline);
         h.setTextColor(GOLD);
         h.setTextSize(27);
         h.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         h.setShadowLayer(dp(shell,5),0,dp(shell,2),Color.BLACK);
-        h.setGravity(Gravity.RIGHT);
+        h.setGravity(Gravity.END);
         TextView sub=new TextView(a);
         sub.setText(subtitle);
         sub.setTextColor(Color.WHITE);
         sub.setTextSize(14);
-        sub.setGravity(Gravity.RIGHT);
+        sub.setGravity(Gravity.END);
         sub.setShadowLayer(dp(shell,4),0,dp(shell,2),Color.BLACK);
         text.addView(h,new LinearLayout.LayoutParams(-1,-2));
         text.addView(sub,new LinearLayout.LayoutParams(-1,-2));
-        FrameLayout.LayoutParams tp=new FrameLayout.LayoutParams(-1,-2,Gravity.RIGHT|Gravity.BOTTOM);
+        FrameLayout.LayoutParams tp=new FrameLayout.LayoutParams(-1,-2,Gravity.END|Gravity.BOTTOM);
         tp.setMargins(dp(shell,16),0,dp(shell,18),dp(shell,16));
         shell.addView(text,tp);
 
@@ -198,7 +198,7 @@ public final class WethaqUi{
         lb.setCornerRadius(dp(shell,20));
         lb.setStroke(dp(shell,1),Color.argb(165,229,193,71));
         live.setBackground(lb);
-        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,dp(shell,30),Gravity.LEFT|Gravity.TOP);
+        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,dp(shell,30),Gravity.START|Gravity.TOP);
         lp.setMargins(dp(shell,14),dp(shell,14),0,0);
         shell.addView(live,lp);
 

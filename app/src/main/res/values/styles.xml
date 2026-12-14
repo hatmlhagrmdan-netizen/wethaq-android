@@ -14,7 +14,6 @@
         <item name="android:statusBarColor">#040A10</item>
         <item name="android:navigationBarColor">#040A10</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
         <item name="android:buttonStyle">@style/WethaqButton</item>
     </style>
 

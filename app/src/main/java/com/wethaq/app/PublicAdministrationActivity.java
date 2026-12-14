@@ -26,7 +26,7 @@ public final class PublicAdministrationActivity extends Activity {
     private static final String API=WethaqConfig.API;
     private LinearLayout body;
     private int dp(int v){return(int)(v*getResources().getDisplayMetrics().density+.5f);}
-    private TextView text(String s,float size,int color){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);t.setPadding(dp(14),dp(12),dp(14),dp(12));t.setGravity(Gravity.RIGHT);return t;}
+    private TextView text(String s,float size,int color){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);t.setPadding(dp(14),dp(12),dp(14),dp(12));t.setGravity(Gravity.END);return t;}
     private TextView card(String s,boolean important){TextView t=text(s,important?18:16,Color.WHITE);GradientDrawable d=new GradientDrawable();d.setColor(important?Color.rgb(12,30,45):Color.rgb(10,24,35));d.setCornerRadius(dp(16));d.setStroke(dp(1),important?Color.rgb(229,193,71):Color.rgb(70,90,100));t.setBackground(d);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(10);t.setLayoutParams(p);return t;}
     private Button button(String s){Button b=new Button(this);b.setText(s);b.setTextColor(Color.WHITE);b.setTextSize(17);b.setAllCaps(false);b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);b.setBackgroundResource(R.drawable.bg_wethaq_button);b.setMinHeight(dp(62));return b;}
     private TextView pricingCard(){return card("💳 المناصب الإدارية في وَثاق بنظام اشتراك سنوي\n\n🏛 المدير التنفيذي: 100$ سنويًا\n🥇 النائب الأول: 70$ سنويًا\n🥈 النائب الثاني: 50$ سنويًا\n🥉 النائب الثالث: 30$ سنويًا\n🛡 المشرف: 15$ سنويًا\n👥 عضو الإدارة: 7$ سنويًا\n⭐ عضو مميز: 2$ سنويًا\n\n📌 ملاحظة: شغل أي منصب إداري مدفوع يتطلب اشتراكًا سنويًا صالحًا، وتظهر حالة الصلاحية وتاريخ الانتهاء للمستخدم وصاحب المنصب حسب مستوى الوصول.",true);}
@@ -35,7 +35,7 @@ public final class PublicAdministrationActivity extends Activity {
     private LinearLayout memberRow(String roleLabel,String roleIcon,String name,String id,String appointedAt,String appointedBy){
         LinearLayout row=new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL|Gravity.RIGHT);
+        row.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);
         row.setPadding(dp(10),dp(8),dp(10),dp(8));
         GradientDrawable d=new GradientDrawable();
         d.setColor(Color.rgb(20,28,34));d.setCornerRadius(dp(14));d.setStroke(dp(1),Color.rgb(70,90,100));row.setBackground(d);
@@ -47,7 +47,7 @@ public final class PublicAdministrationActivity extends Activity {
 
         LinearLayout details=new LinearLayout(this);
         details.setOrientation(LinearLayout.VERTICAL);
-        details.setGravity(Gravity.RIGHT);
+        details.setGravity(Gravity.END);
 
         TextView n=text((roleIcon==null||roleIcon.isEmpty()?"👤":roleIcon)+" "+roleLabel+" — "+name,18,Color.WHITE);
         n.setTypeface(Typeface.DEFAULT,Typeface.BOLD);

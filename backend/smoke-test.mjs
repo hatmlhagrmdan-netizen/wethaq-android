@@ -77,7 +77,7 @@ assert(reverseHistory.response.ok && reverseHistory.body.messages?.some(m => m.i
 
 // Call signaling path: exercise offer/answer delivery over WebSocket and REST fallback.
 const WebSocket = (await import('ws')).default;
-const wsB = new WebSocket(`ws://127.0.0.1:${process.env.PORT || 3100}/ws?token=${encodeURIComponent(b.body.token)}`);
+const wsB = new WebSocket(`ws://127.0.0.1:${process.env.PORT || 3100}/ws`, { headers: { authorization: `Bearer ${b.body.token}` } });
 await new Promise((resolve, reject) => {
   const timer = setTimeout(() => reject(new Error('receiver WebSocket did not open')), 5000);
   wsB.once('open', () => { clearTimeout(timer); resolve(); });

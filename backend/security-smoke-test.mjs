@@ -42,6 +42,27 @@ const rateLimitedLogin=await request('/api/login',{method:'POST',body:JSON.strin
 assert(rateLimitedLogin.response.status===429&&rateLimitedLogin.body.error==='too_many_attempts','login rate limiting did not engage');
 
 const token = identity.body.token;
+const selfMessage = await request('/api/messages', {
+  method: 'POST',
+  headers: { authorization: `Bearer ${token}` },
+  body: JSON.stringify({ to: identity.body.user.wethaq_id, body: 'self-message-test' })
+});
+assert(selfMessage.response.status === 400 && selfMessage.body.error === 'self_target_not_allowed', 'self-directed message did not return a safe client error');
+
+const selfCallHistory = await request('/api/calls/history/start', {
+  method: 'POST',
+  headers: { authorization: `Bearer ${token}` },
+  body: JSON.stringify({ callId: `self-call-${suffix}`, to: identity.body.user.wethaq_id, audioOnly: true })
+});
+assert(selfCallHistory.response.status === 400 && selfCallHistory.body.error === 'self_target_not_allowed', 'self-directed call history did not return a safe client error');
+
+const selfSignal = await request('/api/calls/signal', {
+  method: 'POST',
+  headers: { authorization: `Bearer ${token}` },
+  body: JSON.stringify({ to: identity.body.user.wethaq_id, type: 'ice', payload: '{}' })
+});
+assert(selfSignal.response.status === 400 && selfSignal.body.error === 'self_target_not_allowed', 'self-directed call signal was not rejected');
+
 const oversizedComplaint = await request('/api/complaints', {
   method: 'POST',
   headers: { authorization: `Bearer ${token}` },
