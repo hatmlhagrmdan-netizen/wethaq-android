@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node production-start.mjs",
     "test:smoke": "node smoke-test.mjs",
-    "security:audit": "npm audit --omit=dev --audit-level=high"
+    "security:audit": "npm audit --omit=dev --audit-level=moderate"
   },
   "engines": {
     "node": "22.x"
