@@ -251,7 +251,7 @@ const reactivationAdminLogin=await request('/api/admin/login',{method:'POST',bod
 assert(reactivationAdminLogin.response.ok&&reactivationAdminLogin.body.role==='admin_member','reactivated admin role could not log in');
 const invalidDurationBan=await request('/api/admin/rbac/ban',{method:'POST',headers:{authorization:`Bearer ${reactivationAdminLogin.body.token}`},body:JSON.stringify({wethaqId:b.body.user.wethaq_id,minutes:'abc',reason:'اختبار رفض مدة غير صالحة'})});
 assert(invalidDurationBan.response.status===400&&invalidDurationBan.body.error==='invalid_ban_duration','temporary-only admin bypassed the ban-duration validation');
-const zeroStringDurationBan=await request('/api/admin/rbac/ban',{method:'POST',headers:{authorization:\`Bearer \${reactivationAdminLogin.body.token}\`},body:JSON.stringify({wethaqId:b.body.user.wethaq_id,minutes:'0',reason:'اختبار المدة الرقمية النصية'})});
+const zeroStringDurationBan=await request('/api/admin/rbac/ban',{method:'POST',headers:{authorization:'Bearer '+reactivationAdminLogin.body.token},body:JSON.stringify({wethaqId:b.body.user.wethaq_id,minutes:'0',reason:'اختبار المدة الرقمية النصية'})});
 assert(zeroStringDurationBan.response.status===403&&zeroStringDurationBan.body.error==='permanent_ban_denied','numeric-string permanent ban duration was not parsed and capability-checked correctly');
 
 const planSetup=await request('/api/admin/shamcash/plans',{method:'POST',headers:{authorization:`Bearer ${shamCashAdminToken}`},body:JSON.stringify({plans:[{role:'premium',priceSyp:12500}]})});
