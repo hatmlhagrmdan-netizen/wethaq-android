@@ -38,7 +38,10 @@ import okhttp3.Response;
 import okhttp3.MediaType;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -53,11 +56,13 @@ public final class VideoCallActivity extends Activity {
     private static final class PendingSignal{final String type,payload;PendingSignal(String type,String payload){this.type=type;this.payload=payload;}}
     private final List<PeerConnection.IceServer> configuredIceServers=new ArrayList<>();
     private final ScheduledExecutorService callIo=Executors.newSingleThreadScheduledExecutor();
+    private final ExecutorService callEngine=Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"WethaqCallEngine");t.setDaemon(true);return t;});
     private final AtomicBoolean signalPollInFlight=new AtomicBoolean(false);
+    private final AtomicBoolean callCleanupStarted=new AtomicBoolean(false);
     private final OkHttpClient callClient=new OkHttpClient.Builder().connectTimeout(5,TimeUnit.SECONDS).readTimeout(5,TimeUnit.SECONDS).writeTimeout(5,TimeUnit.SECONDS).retryOnConnectionFailure(true).build();
     private static final MediaType JSON=MediaType.parse("application/json; charset=utf-8");
     private PeerConnectionFactory factory;
-    private PeerConnection peer;
+    private volatile PeerConnection peer;
     private EglBase egl;
     private SurfaceViewRenderer localView,remoteView;
     private VideoCapturer capturer;
@@ -68,14 +73,14 @@ public final class VideoCallActivity extends Activity {
     private AudioManager audioManager;
     private boolean previousSpeaker,speakerOn;private static volatile boolean WEBRTC_INITIALIZED;
     private String target,token,myId,incomingOffer;
-    private boolean audioOnly,cleaned,offerSent,remoteDescriptionSet,micMuted,callEstablished,callAccepted,shouldRecordMissed;private Runnable callTimeout;private ToneGenerator ringTone;private Runnable ringLoop;private long callRecordId;private String serverCallId;
+    private boolean audioOnly,offerSent,remoteDescriptionSet,micMuted;private volatile boolean cleaned,engineReady,callEstablished,callAccepted,shouldRecordMissed;private volatile Runnable callTimeout;private ToneGenerator ringTone;private Runnable ringLoop;private long callRecordId;private String serverCallId;
     private final BroadcastReceiver callSignalReceiver=new BroadcastReceiver(){@Override public void onReceive(Context context,Intent intent){if(!"com.wethaq.CALL_SIGNAL".equals(intent.getAction())||cleaned)return;String sender=intent.getStringExtra("sender_wethaq_id");if(sender==null||!sender.equals(target))return;String type=intent.getStringExtra("type");String payload=intent.getStringExtra("payload");long signalId=intent.getLongExtra("signal_id",0);if(signalId>0&&!seenSignals.add(String.valueOf(signalId)))return;handler.post(()->dispatchSignal(type==null?"":type,payload==null?"":payload));}};
     private TextView status;
     private LinearLayout controls;
 
     @Override public void onBackPressed(){if(!cleaned)endCall();else super.onBackPressed();}
 
-    @Override public void onDestroy(){cancelCallTimeout();stopOutgoingRinging();unregisterCallSignalReceiver();callIo.shutdownNow();callClient.dispatcher().cancelAll();callClient.connectionPool().evictAll();if(!cleaned){cleaned=true;cleanupCallResources();}super.onDestroy();}
+    @Override public void onDestroy(){cancelCallTimeout();stopOutgoingRinging();unregisterCallSignalReceiver();callIo.shutdownNow();callClient.dispatcher().cancelAll();callClient.connectionPool().evictAll();cleaned=true;cleanupCallResourcesAsync();super.onDestroy();}
 
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
@@ -172,28 +177,63 @@ public final class VideoCallActivity extends Activity {
                     }
                     if(configuredIceServers.isEmpty())throw new IllegalStateException("ICE servers missing");
                     boolean turnConfigured=root.optBoolean("turnConfigured",false);
-                    handler.post(()->{status.setText(turnConfigured?"تم تحميل TURN الإنتاجي — بدء المكالمة":"تم تحميل ICE — بدء المكالمة المباشرة");startCallEngine();});
+                    handler.post(()->{if(!cleaned)status.setText(turnConfigured?"تم تحميل TURN الإنتاجي — بدء المكالمة":"تم تحميل ICE — بدء المكالمة المباشرة");});
+                    try{callEngine.execute(VideoCallActivity.this::startCallEngine);}catch(RejectedExecutionException e){handler.post(()->fail("تعذر تشغيل محرك المكالمة"));}
                 }catch(Exception e){runOnUiThread(()->fail("إعدادات ICE غير صالحة"));}
             }
         });
     }
 
+    private void initializeCallRenderers() throws InterruptedException {
+        if(audioOnly)return;
+        egl=EglBase.create();
+        final CountDownLatch ready=new CountDownLatch(1);
+        final Throwable[] failure=new Throwable[1];
+        boolean posted=handler.post(()->{
+            try{
+                if(cleaned)throw new IllegalStateException("call already closed");
+                if(localView==null||remoteView==null)throw new IllegalStateException("video renderers unavailable");
+                localView.init(egl.getEglBaseContext(),null);
+                remoteView.init(egl.getEglBaseContext(),null);
+                localView.setMirror(true);
+            }catch(Throwable e){failure[0]=e;}
+            finally{ready.countDown();}
+        });
+        if(!posted)throw new IllegalStateException("main thread unavailable");
+        if(!ready.await(10,TimeUnit.SECONDS))throw new IllegalStateException("renderer initialization timed out");
+        if(failure[0]!=null)throw new IllegalStateException("video renderer initialization failed",failure[0]);
+    }
+
     private void startCallEngine(){
         try{
+            if(cleaned)return;
             ensureWebRtcInitialized();
-            if(!audioOnly){egl=EglBase.create();localView.init(egl.getEglBaseContext(),null);remoteView.init(egl.getEglBaseContext(),null);localView.setMirror(true);}
+            initializeCallRenderers();
+            if(cleaned)return;
             audioManager=(AudioManager)getSystemService(Context.AUDIO_SERVICE);
             if(audioManager!=null){previousSpeaker=audioManager.isSpeakerphoneOn();audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);speakerOn=true;routeAudio(true);}
             PeerConnectionFactory.Builder builder=PeerConnectionFactory.builder();
             if(!audioOnly)builder.setVideoEncoderFactory(new DefaultVideoEncoderFactory(egl.getEglBaseContext(),true,true)).setVideoDecoderFactory(new DefaultVideoDecoderFactory(egl.getEglBaseContext()));
-            factory=builder.createPeerConnectionFactory();createPeer();startLocal();showInCallControls();
+            factory=builder.createPeerConnectionFactory();
+            if(cleaned)return;
+            createPeer();
+            if(cleaned)return;
+            startLocal();
+            if(cleaned)return;
             if(incomingOffer!=null&&!incomingOffer.trim().isEmpty()&&!isInitiator())handle("offer",incomingOffer);
             drainEarlySignals();
-            callIo.scheduleWithFixedDelay(this::pollSignals,0,1200,TimeUnit.MILLISECONDS);callTimeout=()->{if(!cleaned&&!callEstablished){shouldRecordMissed=!callAccepted;fail("تعذر تثبيت اتصال المكالمة خلال المهلة");}};handler.postDelayed(callTimeout,25000);
+            handler.post(()->{if(!cleaned)showInCallControls();});
+            callIo.scheduleWithFixedDelay(this::pollSignals,0,1200,TimeUnit.MILLISECONDS);
+            callTimeout=()->{if(!cleaned&&!callEstablished){shouldRecordMissed=!callAccepted;fail("تعذر تثبيت اتصال المكالمة خلال المهلة");}};
+            handler.postDelayed(callTimeout,25000);
             if(isInitiator()&&(incomingOffer==null||incomingOffer.trim().isEmpty()))sendOffer();
-            status.setText(isIncoming()?"جاري توصيل المكالمة…":(isInitiator()?"جاري الاتصال بالطرف الآخر…":"بانتظار اتصال الطرف الآخر…"));
-        }catch(Throwable e){fail("تعذر بدء المكالمة: "+(e.getMessage()==null?"خطأ WebRTC":e.getMessage()));}
+            postStatus(isIncoming()?"جاري توصيل المكالمة…":(isInitiator()?"جاري الاتصال بالطرف الآخر…":"بانتظار اتصال الطرف الآخر…"));
+        }catch(Throwable e){
+            if(!cleaned){String message="تعذر بدء المكالمة: "+(e.getMessage()==null?"خطأ WebRTC":e.getMessage());handler.post(()->{if(!cleaned)fail(message);});}
+        }
     }
+
+    private void postStatus(String value){handler.post(()->{if(status!=null&&!cleaned)status.setText(value);});}
 
     // The device that explicitly starts the call is always the offerer.
     // Do not derive caller/callee from Wethaq IDs: either user must be able to call the other.
@@ -237,21 +277,22 @@ public final class VideoCallActivity extends Activity {
     private void dispatchSignal(String type,String payload){
         if(cleaned)return;
         if("offer".equals(type)&&isIncoming()&&payload.equals(incomingOffer))return;
-        if("end".equals(type)){handle(type,payload);return;}
-        if(peer==null){
-            // The notification already carries the initial offer; do not enqueue its duplicate broadcast.
-            if("offer".equals(type)&&isIncoming()&&payload.equals(incomingOffer))return;
-            synchronized(earlySignals){if(earlySignals.size()<256)earlySignals.add(new PendingSignal(type,payload));}
-            return;
+        if("end".equals(type)){handler.post(()->endCall(false));return;}
+        synchronized(earlySignals){
+            if(!engineReady||peer==null){
+                if(earlySignals.size()<256)earlySignals.add(new PendingSignal(type,payload));
+                return;
+            }
         }
-        handle(type,payload);
+        try{callEngine.execute(()->handle(type,payload));}
+        catch(RejectedExecutionException e){android.util.Log.w("WETHAQ_CALL","signal ignored because call is closing");}
     }
     private void drainEarlySignals(){
         List<PendingSignal> queued;
-        synchronized(earlySignals){queued=new ArrayList<>(earlySignals);earlySignals.clear();}
+        synchronized(earlySignals){engineReady=true;queued=new ArrayList<>(earlySignals);earlySignals.clear();}
         for(PendingSignal signal:queued)handle(signal.type,signal.payload);
     }
-    private void handle(String type,String payload){try{JSONObject o=new JSONObject(payload);if("offer".equals(type)){String incomingCallId=o.optString("callId","");if(!incomingCallId.isEmpty()){serverCallId=incomingCallId;syncCallHistoryStart();}}if("offer".equals(type)&&!isInitiator()&&peer!=null&&!remoteDescriptionSet){SessionDescription d=new SessionDescription(SessionDescription.Type.OFFER,o.getString("sdp"));peer.setRemoteDescription(new SimpleSdp(){public void onSetSuccess(){remoteDescriptionSet=true;flushIce();createAnswer();status.setText("تم استلام المكالمة…");}},d);}else if("answer".equals(type)&&isInitiator()&&peer!=null&&!remoteDescriptionSet){SessionDescription d=new SessionDescription(SessionDescription.Type.ANSWER,o.getString("sdp"));peer.setRemoteDescription(new SimpleSdp(){public void onSetSuccess(){remoteDescriptionSet=true;flushIce();runOnUiThread(()->{callAccepted=true;shouldRecordMissed=false;stopOutgoingRinging();CallHistory.setStatus(VideoCallActivity.this,callRecordId,CallHistory.ANSWERED);CallHistory.clearPending(VideoCallActivity.this,target);syncCallHistoryStatus("answered");status.setText("تم قبول المكالمة — جاري تثبيت الصوت والصورة");});}},d);}else if("ice".equals(type)&&peer!=null){IceCandidate c=new IceCandidate(o.getString("sdpMid"),o.getInt("sdpMLineIndex"),o.getString("candidate"));if(remoteDescriptionSet)peer.addIceCandidate(c);else pendingCandidates.add(c);}else if("end".equals(type))runOnUiThread(()->endCall(false));}catch(Exception ignored){}}
+    private void handle(String type,String payload){try{JSONObject o=new JSONObject(payload);if("offer".equals(type)){String incomingCallId=o.optString("callId","");if(!incomingCallId.isEmpty()){serverCallId=incomingCallId;syncCallHistoryStart();}}if("offer".equals(type)&&!isInitiator()&&peer!=null&&!remoteDescriptionSet){SessionDescription d=new SessionDescription(SessionDescription.Type.OFFER,o.getString("sdp"));peer.setRemoteDescription(new SimpleSdp(){public void onSetSuccess(){remoteDescriptionSet=true;flushIce();createAnswer();postStatus("تم استلام المكالمة…");}},d);}else if("answer".equals(type)&&isInitiator()&&peer!=null&&!remoteDescriptionSet){SessionDescription d=new SessionDescription(SessionDescription.Type.ANSWER,o.getString("sdp"));peer.setRemoteDescription(new SimpleSdp(){public void onSetSuccess(){remoteDescriptionSet=true;flushIce();runOnUiThread(()->{callAccepted=true;shouldRecordMissed=false;stopOutgoingRinging();CallHistory.setStatus(VideoCallActivity.this,callRecordId,CallHistory.ANSWERED);CallHistory.clearPending(VideoCallActivity.this,target);syncCallHistoryStatus("answered");status.setText("تم قبول المكالمة — جاري تثبيت الصوت والصورة");});}},d);}else if("ice".equals(type)&&peer!=null){IceCandidate c=new IceCandidate(o.getString("sdpMid"),o.getInt("sdpMLineIndex"),o.getString("candidate"));if(remoteDescriptionSet)peer.addIceCandidate(c);else pendingCandidates.add(c);}else if("end".equals(type))runOnUiThread(()->endCall(false));}catch(Exception ignored){}}
     private void createAnswer(){if(peer==null)return;peer.createAnswer(new SdpObserver(){public void onCreateSuccess(SessionDescription a){peer.setLocalDescription(new SimpleSdp(){public void onSetSuccess(){sendSignal("answer",sdpJson(a));runOnUiThread(()->{callAccepted=true;shouldRecordMissed=false;CallHistory.setStatus(VideoCallActivity.this,callRecordId,CallHistory.ANSWERED);CallHistory.clearPending(VideoCallActivity.this,target);syncCallHistoryStatus("answered");status.setText("تم قبول المكالمة — جاري تثبيت الصوت والصورة");});}},a);}public void onSetSuccess(){}public void onCreateFailure(String s){}public void onSetFailure(String s){}},new MediaConstraints());}
     private void flushIce(){if(peer==null)return;for(IceCandidate c:pendingCandidates)peer.addIceCandidate(c);pendingCandidates.clear();}
     private String sdpJson(SessionDescription d){try{JSONObject o=new JSONObject().put("sdp",d.description);if(serverCallId!=null&&!serverCallId.isEmpty())o.put("callId",serverCallId);return o.toString();}catch(Exception e){return "{}";}}
@@ -259,11 +300,36 @@ public final class VideoCallActivity extends Activity {
     private void sendSignal(String type,String payload){try{JSONObject q=new JSONObject().put("to",target).put("type",type).put("payload",payload);Request req=new Request.Builder().url(API+"/api/calls/signal").header("Authorization","Bearer "+token).post(RequestBody.create(q.toString(),JSON)).build();callClient.newCall(req).enqueue(new Callback(){public void onFailure(Call call,java.io.IOException e){android.util.Log.w("WETHAQ_CALL","signal send failed type="+type,e);}public void onResponse(Call call,Response response){try(Response r=response){if(!r.isSuccessful())android.util.Log.w("WETHAQ_CALL","signal send HTTP "+r.code()+" type="+type);}}});}catch(Exception e){android.util.Log.w("WETHAQ_CALL","signal build failed type="+type,e);}}
     private void startOutgoingRinging(){stopOutgoingRinging();try{ringTone=new ToneGenerator(AudioManager.STREAM_VOICE_CALL,85);}catch(Exception ignored){ringTone=null;}ringLoop=()->{if(cleaned||callEstablished){stopOutgoingRinging();return;}try{if(ringTone!=null)ringTone.startTone(ToneGenerator.TONE_SUP_RINGTONE,900);}catch(Exception ignored){}handler.postDelayed(ringLoop,1800);};handler.post(ringLoop);}
     private void stopOutgoingRinging(){if(ringLoop!=null){handler.removeCallbacks(ringLoop);ringLoop=null;}if(ringTone!=null){try{ringTone.stopTone();ringTone.release();}catch(Exception ignored){}ringTone=null;}}
-    private void syncCallHistoryStart(){if(serverCallId==null||serverCallId.isEmpty()||token==null||token.isEmpty()||target==null)return;try{JSONObject q=new JSONObject().put("callId",serverCallId).put("to",target).put("audioOnly",audioOnly);Request req=new Request.Builder().url(API+"/api/calls/history/start").header("Authorization","Bearer "+token).post(RequestBody.create(q.toString(),JSON)).build();callClient.newCall(req).enqueue(new Callback(){public void onFailure(Call call,java.io.IOException e){}public void onResponse(Call call,Response response){response.close();}});}catch(Exception ignored){}} private void syncCallHistoryStatus(String status){if(serverCallId==null||serverCallId.isEmpty()||token==null||token.isEmpty())return;try{JSONObject q=new JSONObject().put("callId",serverCallId).put("status",status);Request req=new Request.Builder().url(API+"/api/calls/history/status").header("Authorization","Bearer "+token).post(RequestBody.create(q.toString(),JSON)).build();callClient.newCall(req).enqueue(new Callback(){public void onFailure(Call call,java.io.IOException e){}public void onResponse(Call call,Response response){response.close();}});}catch(Exception ignored){}} private void cancelCallTimeout(){if(callTimeout!=null){handler.removeCallbacks(callTimeout);callTimeout=null;}} private void cancelCallNotification(){try{android.app.NotificationManager nm=getSystemService(android.app.NotificationManager.class);if(nm!=null)nm.cancel(4102);}catch(Exception ignored){}} private void rejectCall(){cancelCallNotification();cancelCallTimeout();stopOutgoingRinging();CallHistory.setStatus(this,callRecordId,"ended");syncCallHistoryStatus("ended");CallHistory.clearPending(this,target);sendSignal("end","{}");cleaned=true;callIo.shutdownNow();finish();}
+    private void syncCallHistoryStart(){if(serverCallId==null||serverCallId.isEmpty()||token==null||token.isEmpty()||target==null)return;try{JSONObject q=new JSONObject().put("callId",serverCallId).put("to",target).put("audioOnly",audioOnly);Request req=new Request.Builder().url(API+"/api/calls/history/start").header("Authorization","Bearer "+token).post(RequestBody.create(q.toString(),JSON)).build();callClient.newCall(req).enqueue(new Callback(){public void onFailure(Call call,java.io.IOException e){}public void onResponse(Call call,Response response){response.close();}});}catch(Exception ignored){}} private void syncCallHistoryStatus(String status){if(serverCallId==null||serverCallId.isEmpty()||token==null||token.isEmpty())return;try{JSONObject q=new JSONObject().put("callId",serverCallId).put("status",status);Request req=new Request.Builder().url(API+"/api/calls/history/status").header("Authorization","Bearer "+token).post(RequestBody.create(q.toString(),JSON)).build();callClient.newCall(req).enqueue(new Callback(){public void onFailure(Call call,java.io.IOException e){}public void onResponse(Call call,Response response){response.close();}});}catch(Exception ignored){}} private void cancelCallTimeout(){if(callTimeout!=null){handler.removeCallbacks(callTimeout);callTimeout=null;}} private void cancelCallNotification(){try{android.app.NotificationManager nm=getSystemService(android.app.NotificationManager.class);if(nm!=null)nm.cancel(4102);}catch(Exception ignored){}} private void rejectCall(){cancelCallNotification();cancelCallTimeout();stopOutgoingRinging();CallHistory.setStatus(this,callRecordId,"ended");syncCallHistoryStatus("ended");CallHistory.clearPending(this,target);sendSignal("end","{}");cleaned=true;callIo.shutdownNow();cleanupCallResourcesAsync();finish();}
     private void fail(String text){if(status!=null)status.setText(text);else toast(text);if(!callEstablished){String next=callAccepted?"ended":(shouldRecordMissed?CallHistory.MISSED:"ended");CallHistory.setStatus(this,callRecordId,next);syncCallHistoryStatus(next);}stopOutgoingRinging();handler.postDelayed(this::endCall,1800);}
     private void endCall(){endCall(true);}
-    private void endCall(boolean notifyPeer){if(cleaned)return;cancelCallNotification();cancelCallTimeout();stopOutgoingRinging();String next=(callEstablished||callAccepted)?"ended":(shouldRecordMissed?CallHistory.MISSED:"ended");CallHistory.setStatus(this,callRecordId,next);syncCallHistoryStatus(next);CallHistory.clearPending(this,target);cleaned=true;callIo.shutdownNow();if(notifyPeer)sendSignal("end","{}");cleanupCallResources();finish();}
-    private void cleanupCallResources(){try{if(capturer!=null)capturer.stopCapture();}catch(Exception ignored){}try{if(peer!=null)peer.close();}catch(Exception ignored){}try{if(factory!=null)factory.dispose();}catch(Exception ignored){}try{if(videoSource!=null)videoSource.dispose();}catch(Exception ignored){}try{if(audioSource!=null)audioSource.dispose();}catch(Exception ignored){}try{if(localView!=null)localView.release();if(remoteView!=null)remoteView.release();if(egl!=null)egl.release();}catch(Exception ignored){}if(audioManager!=null){if(Build.VERSION.SDK_INT>=31){try{audioManager.clearCommunicationDevice();}catch(Exception ignored){}}audioManager.setSpeakerphoneOn(previousSpeaker);audioManager.setMode(AudioManager.MODE_NORMAL);}}
+    private void endCall(boolean notifyPeer){if(cleaned)return;cancelCallNotification();cancelCallTimeout();stopOutgoingRinging();String next=(callEstablished||callAccepted)?"ended":(shouldRecordMissed?CallHistory.MISSED:"ended");CallHistory.setStatus(this,callRecordId,next);syncCallHistoryStatus(next);CallHistory.clearPending(this,target);cleaned=true;callIo.shutdownNow();if(notifyPeer)sendSignal("end","{}");cleanupCallResourcesAsync();finish();}
+    private void cleanupCallResourcesAsync(){
+        if(!callCleanupStarted.compareAndSet(false,true))return;
+        try{
+            callEngine.execute(()->{
+                try{if(capturer!=null)capturer.stopCapture();}catch(Exception e){android.util.Log.w("WETHAQ_CALL","camera stop failed",e);}
+                try{if(peer!=null)peer.close();}catch(Exception e){android.util.Log.w("WETHAQ_CALL","peer close failed",e);}
+                try{if(videoSource!=null)videoSource.dispose();}catch(Exception ignored){}
+                try{if(audioSource!=null)audioSource.dispose();}catch(Exception ignored){}
+                try{if(factory!=null)factory.dispose();}catch(Exception ignored){}
+                final CountDownLatch uiReleased=new CountDownLatch(1);
+                handler.post(()->{
+                    try{
+                        try{if(localView!=null)localView.release();}catch(Exception ignored){}
+                        try{if(remoteView!=null)remoteView.release();}catch(Exception ignored){}
+                        if(audioManager!=null){
+                            if(Build.VERSION.SDK_INT>=31){try{audioManager.clearCommunicationDevice();}catch(Exception ignored){}}
+                            try{audioManager.setSpeakerphoneOn(previousSpeaker);audioManager.setMode(AudioManager.MODE_NORMAL);}catch(Exception ignored){}
+                        }
+                    }finally{uiReleased.countDown();}
+                });
+                try{uiReleased.await(4,TimeUnit.SECONDS);}catch(InterruptedException e){Thread.currentThread().interrupt();}
+                try{if(egl!=null)egl.release();}catch(Exception ignored){}
+                callEngine.shutdown();
+            });
+        }catch(RejectedExecutionException e){android.util.Log.w("WETHAQ_CALL","cleanup executor already closed",e);}
+    }
     private void toast(String s){android.widget.Toast.makeText(this,s,android.widget.Toast.LENGTH_LONG).show();}
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==PERM_CALL){boolean ok=audioOnly?(g.length>0&&g[0]==PackageManager.PERMISSION_GRANTED):(g.length>=2&&g[0]==PackageManager.PERMISSION_GRANTED&&g[1]==PackageManager.PERMISSION_GRANTED);if(ok){if(isIncoming())showIncomingControls();else startCall();}else{toast(audioOnly?"يجب السماح بالميكروفون للمكالمة":"يجب السماح بالميكروفون والكاميرا للمكالمة");finish();}}}
     private abstract static class SimpleSdp implements SdpObserver{public void onCreateSuccess(SessionDescription d){}public void onSetSuccess(){}public void onCreateFailure(String s){}public void onSetFailure(String s){}}
