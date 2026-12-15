@@ -68,9 +68,17 @@ public final class ShamCashPaymentActivity extends Activity {
         Button back=button("رجوع");root.addView(back);back.setOnClickListener(v->finish());setContentView(root);
         statusView=text("جارٍ تحميل باقات الاشتراك…",15,Color.LTGRAY);body.addView(statusView);
     }
+    private void restoreSavedOrder(String message){
+        long saved=prefs.getLong(activeOrderKey(),0);
+        if(saved>0){
+            orderId=saved;
+            statusView.setText(message+" جاري استعادة فاتورتك السابقة…");
+            loadExistingOrder();
+        }else statusView.setText(message);
+    }
     private void loadPlans(){
         request("GET","/api/payments/shamcash/plans",null,(code,raw)->{
-            if(code<200||code>=300){statusView.setText("خدمة الاشتراكات غير مهيأة حاليًا: "+error(raw));return;}
+            if(code<200||code>=300){restoreSavedOrder("خدمة الاشتراكات غير مهيأة حاليًا: "+error(raw));return;}
             try{
                 JSONObject root=new JSONObject(raw);walletAddress=root.optString("walletAddress","");
                 JSONArray plans=root.optJSONArray("plans");roleKeys.clear();
@@ -81,7 +89,7 @@ public final class ShamCashPaymentActivity extends Activity {
                     String role=p.optString("role","");roleKeys.add(role);
                     labels.add(p.optString("label",role)+" — "+p.optLong("priceSyp",0)+" ل.س سنويًا");
                 }
-                if(labels.isEmpty()){statusView.setText("لا توجد اشتراكات مفعّلة حاليًا. راجع المؤسس.");return;}
+                if(labels.isEmpty()){restoreSavedOrder("لا توجد اشتراكات مفعّلة حاليًا. راجع المؤسس.");return;}
                 ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,labels);
                 adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);roleSpinner.setAdapter(adapter);
                 choose.addView(roleSpinner);priceView=text(labels.get(0),15,Color.WHITE);choose.addView(priceView);
