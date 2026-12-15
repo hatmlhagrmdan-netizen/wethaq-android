@@ -34,6 +34,13 @@ BEGIN
   INSERT INTO user_action_notifications(target_user_id,action_type,title,body)
   VALUES(NEW.user_id,'role_removed','إزالة منصب إداري','تم إنهاء منصبك الإداري في تطبيق وَثاق.');
 END;
+CREATE TRIGGER IF NOT EXISTS trg_wethaq_action_role_reactivate
+AFTER UPDATE OF active ON admin_roles
+WHEN OLD.active=0 AND NEW.active=1 AND NEW.role <> 'founder'
+BEGIN
+  INSERT INTO user_action_notifications(target_user_id,actor_user_id,action_type,title,body)
+  VALUES(NEW.user_id,NEW.appointed_by,'role_assigned','إعادة تفعيل منصب إداري','تم إعادة تفعيل منصبك الإداري. المنصب: ' || NEW.role || '.');
+END;
 CREATE TRIGGER IF NOT EXISTS trg_wethaq_action_ban
 AFTER INSERT ON bans
 BEGIN
@@ -45,6 +52,12 @@ AFTER DELETE ON bans
 BEGIN
   INSERT INTO user_action_notifications(target_user_id,action_type,title,body)
   VALUES(OLD.user_id,'ban_removed','إزالة الحظر','تمت إزالة الحظر عن هويتك في تطبيق وَثاق.');
+END;
+CREATE TRIGGER IF NOT EXISTS trg_wethaq_action_ban_update
+AFTER UPDATE OF ban_type,expires_at,reason,created_by ON bans
+BEGIN
+  INSERT INTO user_action_notifications(target_user_id,actor_user_id,action_type,title,body)
+  VALUES(NEW.user_id,NEW.created_by,'user_ban_updated','تحديث الحظر','تم تحديث إجراء الحظر بحق هويتك. السبب: ' || COALESCE(NULLIF(NEW.reason,''),'غير محدد') || '.');
 END;
 CREATE TRIGGER IF NOT EXISTS trg_wethaq_action_admin_message
 AFTER INSERT ON messages
