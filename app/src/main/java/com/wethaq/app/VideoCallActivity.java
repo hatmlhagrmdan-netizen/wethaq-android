@@ -236,6 +236,7 @@ public final class VideoCallActivity extends Activity {
     private String urlEncode(String s){try{return URLEncoder.encode(s,"UTF-8");}catch(Exception e){return "";}}
     private void dispatchSignal(String type,String payload){
         if(cleaned)return;
+        if("offer".equals(type)&&isIncoming()&&payload.equals(incomingOffer))return;
         if("end".equals(type)){handle(type,payload);return;}
         if(peer==null){
             // The notification already carries the initial offer; do not enqueue its duplicate broadcast.
