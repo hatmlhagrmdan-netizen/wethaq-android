@@ -23,6 +23,7 @@ public final class WethaqMessageService extends Service {
     private static final String CALL_SIGNAL_ACTION="com.wethaq.CALL_SIGNAL";
     private final LinkedHashSet<String> seenMessageIds=new LinkedHashSet<>();
     private final LinkedHashSet<String> seenActionIds=new LinkedHashSet<>();
+    private final LinkedHashSet<String> seenCallOfferIds=new LinkedHashSet<>();
     private OkHttpClient client;
     private WebSocket socket;
     private boolean stopping;
@@ -50,7 +51,7 @@ public final class WethaqMessageService extends Service {
     }
 
     private Notification baseNotification(String text){return new NotificationCompat.Builder(this,SERVICE_CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_email).setContentTitle("وَثاق").setContentText(text).setOngoing(true).setCategory(NotificationCompat.CATEGORY_SERVICE).build();}
-    private void connect(){if(stopping)return;String token=getSharedPreferences("wethaq",MODE_PRIVATE).getString("token","");if(token.length()<10){scheduleReconnect();return;}try{Request r=new Request.Builder().url(WethaqConfig.WS).header("Authorization","Bearer "+token).build();socket=client.newWebSocket(r,new WebSocketListener(){@Override public void onOpen(WebSocket w,Response x){reconnectHandler.removeCallbacks(reconnectRunnable);reconnectDelayMs=3000;update("متصل — استقبال الرسائل والمكالمات والإجراءات فعال");syncPendingNotifications();}@Override public void onMessage(WebSocket w,String text){handle(text);}@Override public void onClosed(WebSocket w,int code,String reason){socket=null;scheduleReconnect();}@Override public void onFailure(WebSocket w,Throwable t,Response r){socket=null;scheduleReconnect();}});}catch(Exception e){scheduleReconnect();}}
+    private void connect(){if(stopping)return;String token=getSharedPreferences("wethaq",MODE_PRIVATE).getString("token","");if(token.length()<10){scheduleReconnect();return;}try{Request r=new Request.Builder().url(WethaqConfig.WS).header("Authorization","Bearer "+token).build();socket=client.newWebSocket(r,new WebSocketListener(){@Override public void onOpen(WebSocket w,Response x){reconnectHandler.removeCallbacks(reconnectRunnable);reconnectDelayMs=3000;update("متصل — استقبال الرسائل والمكالمات والإجراءات فعال");syncPendingNotifications();syncPendingCallOffers();}@Override public void onMessage(WebSocket w,String text){handle(text);}@Override public void onClosed(WebSocket w,int code,String reason){socket=null;scheduleReconnect();}@Override public void onFailure(WebSocket w,Throwable t,Response r){socket=null;scheduleReconnect();}});}catch(Exception e){scheduleReconnect();}}
     private void scheduleReconnect(){if(stopping)return;reconnectHandler.removeCallbacks(reconnectRunnable);reconnectHandler.postDelayed(reconnectRunnable,reconnectDelayMs);reconnectDelayMs=Math.min(reconnectDelayMs*2,30000);}
     private void update(String text){NotificationManager nm=getSystemService(NotificationManager.class);if(nm!=null)nm.notify(FOREGROUND_ID,baseNotification(text));}
     private boolean firstTimeAction(String id){synchronized(seenActionIds){if(seenActionIds.contains(id))return false;if(seenActionIds.size()>=256){java.util.Iterator<String> it=seenActionIds.iterator();if(it.hasNext()){it.next();it.remove();}}seenActionIds.add(id);return true;}}
@@ -96,7 +97,7 @@ public final class WethaqMessageService extends Service {
                 if(actionId>0){java.util.ArrayList<Integer> acknowledged=new java.util.ArrayList<>();acknowledged.add(actionId);acknowledgeActions(acknowledged);}
             }else if("call".equals(event)){
                 JSONObject from=o.optJSONObject("from");String id=from==null?"":from.optString("wethaq_id","");String name=from==null?"مستخدم":from.optString("name","مستخدم");String type=o.optString("type","");String payload=o.optString("payload","");publishCallSignal(id,type,payload,o.optLong("signal_id",0));
-                if("offer".equals(type)&&!id.isEmpty())showIncomingCall(id,name,!payload.contains("m=video"),payload);
+                if("offer".equals(type)&&!id.isEmpty()){long offerId=o.optLong("signal_id",0);if(offerId<=0||firstTimeCallOffer(offerId))showIncomingCall(id,name,!payload.contains("m=video"),payload);}
                 else if("end".equals(type)&&!id.isEmpty()){long pending=CallHistory.pendingFor(this,id);if(pending>0){CallHistory.setStatus(this,pending,CallHistory.MISSED);broadcastCallHistoryChanged(id);showMissedCallNotification(id,name);}CallHistory.clearPending(this,id);cancelIncomingCallNotification();}
             }
         }catch(Exception ignored){}
@@ -156,6 +157,41 @@ public final class WethaqMessageService extends Service {
                 }
             });
         }catch(Exception ignored){}
+    }
+    private boolean firstTimeCallOffer(long id){
+        String key=String.valueOf(id);
+        synchronized(seenCallOfferIds){
+            if(seenCallOfferIds.contains(key))return false;
+            if(seenCallOfferIds.size()>=256){java.util.Iterator<String> it=seenCallOfferIds.iterator();if(it.hasNext()){it.next();it.remove();}}
+            seenCallOfferIds.add(key);return true;
+        }
+    }
+
+    // Recover calls that were stored while this device had no live WebSocket.
+    private void syncPendingCallOffers(){
+        final String token=getSharedPreferences("wethaq",MODE_PRIVATE).getString("token","");
+        if(token.length()<10||client==null)return;
+        Request request=new Request.Builder().url(WethaqConfig.API+"/api/calls/inbox").header("Authorization","Bearer "+token).get().build();
+        client.newCall(request).enqueue(new Callback(){
+            @Override public void onFailure(Call call,java.io.IOException e){}
+            @Override public void onResponse(Call call,Response response){
+                try(Response r=response){
+                    if(!r.isSuccessful()||r.body()==null)return;
+                    JSONArray calls=new JSONObject(r.body().string()).optJSONArray("calls");
+                    if(calls==null)return;
+                    for(int i=0;i<calls.length();i++){
+                        JSONObject callItem=calls.optJSONObject(i);if(callItem==null)continue;
+                        long signalId=callItem.optLong("signal_id",0);
+                        String senderId=callItem.optString("sender_wethaq_id","");
+                        String senderName=callItem.optString("sender_name","مستخدم");
+                        String payload=callItem.optString("payload","");
+                        if(signalId>0&&!senderId.isEmpty()&&!payload.isEmpty()&&firstTimeCallOffer(signalId)){
+                            showIncomingCall(senderId,senderName,!payload.contains("m=video"),payload);
+                        }
+                    }
+                }catch(Exception ignored){}
+            }
+        });
     }
     private void acknowledgeMessages(java.util.ArrayList<Integer> ids){if(ids==null||ids.isEmpty())return;String token=getSharedPreferences("wethaq",MODE_PRIVATE).getString("token","");if(token.length()<10)return;try{org.json.JSONArray a=new org.json.JSONArray();for(Integer id:ids)a.put(id);JSONObject body=new JSONObject();body.put("ids",a);Request r=new Request.Builder().url(WethaqConfig.API+"/api/messages/notifications/delivered").header("Authorization","Bearer "+token).header("Content-Type","application/json").post(RequestBody.create(body.toString(),MediaType.parse("application/json"))).build();client.newCall(r).enqueue(new Callback(){@Override public void onFailure(Call c,java.io.IOException e){}@Override public void onResponse(Call c,Response r){r.close();}});}catch(Exception ignored){}}
     private void acknowledgeActions(java.util.ArrayList<Integer> ids){if(ids==null||ids.isEmpty())return;String token=getSharedPreferences("wethaq",MODE_PRIVATE).getString("token","");if(token.length()<10)return;try{org.json.JSONArray a=new org.json.JSONArray();for(Integer id:ids)a.put(id);JSONObject body=new JSONObject();body.put("ids",a);Request r=new Request.Builder().url(WethaqConfig.API+"/api/me/actions/delivered").header("Authorization","Bearer "+token).header("Content-Type","application/json").post(RequestBody.create(body.toString(),MediaType.parse("application/json"))).build();client.newCall(r).enqueue(new Callback(){@Override public void onFailure(Call c,java.io.IOException e){}@Override public void onResponse(Call c,Response r){r.close();}});}catch(Exception ignored){}}
