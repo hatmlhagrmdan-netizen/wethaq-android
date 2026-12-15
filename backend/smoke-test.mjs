@@ -247,6 +247,10 @@ const reactivationActions=await request('/api/me/actions',{headers:{authorizatio
 assert(reactivationActions.response.ok,'could not read role reactivation actions');
 assert(reactivationActions.body.actions?.filter(x=>x.action_type==='role_assigned').length>=2,'role reactivation did not emit a new assignment action');
 assert(reactivationActions.body.actions?.some(x=>x.action_type==='role_removed'),'role removal action missing in reactivation test');
+const reactivationAdminLogin=await request('/api/admin/login',{method:'POST',body:JSON.stringify({name:`اختبار إعادة تفعيل المنصب ${suffix}`,birthYear:1997,adminCode:secondRoleAssignment.body.adminCode})});
+assert(reactivationAdminLogin.response.ok&&reactivationAdminLogin.body.role==='admin_member','reactivated admin role could not log in');
+const invalidDurationBan=await request('/api/admin/rbac/ban',{method:'POST',headers:{authorization:`Bearer ${reactivationAdminLogin.body.token}`},body:JSON.stringify({wethaqId:b.body.user.wethaq_id,minutes:'abc',reason:'اختبار رفض مدة غير صالحة'})});
+assert(invalidDurationBan.response.status===400&&invalidDurationBan.body.error==='invalid_ban_duration','temporary-only admin bypassed the ban-duration validation');
 
 const planSetup=await request('/api/admin/shamcash/plans',{method:'POST',headers:{authorization:`Bearer ${shamCashAdminToken}`},body:JSON.stringify({plans:[{role:'premium',priceSyp:12500}]})});
 assert(planSetup.response.ok,'founder could not set ShamCash plan amount');
