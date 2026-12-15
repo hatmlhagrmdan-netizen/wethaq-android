@@ -129,11 +129,12 @@ const wsEvent = new Promise((resolve, reject) => {
     } catch {}
   });
 });
+const signalingCallId = `smoke-signaling-${suffix}`;
 const callSignalStartedAt = performance.now();
 const callOffer = await request('/api/calls/signal', {
   method: 'POST',
   headers: { authorization: `Bearer ${a.body.token}` },
-  body: JSON.stringify({ to: b.body.user.wethaq_id, type: 'offer', payload: JSON.stringify({ sdp: 'v=0\\r\\nmock-offer' }) })
+  body: JSON.stringify({ to: b.body.user.wethaq_id, type: 'offer', payload: JSON.stringify({ sdp: 'v=0\\r\\nmock-offer', callId: signalingCallId }) })
 });
 assert(callOffer.response.status === 201 && callOffer.body.id, 'call offer signaling failed');
 const pendingCallInbox = await request('/api/calls/inbox', {
@@ -147,7 +148,7 @@ assert(receivedOffer.payload?.includes('mock-offer'), 'call offer payload missin
 const callAnswer = await request('/api/calls/signal', {
   method: 'POST',
   headers: { authorization: `Bearer ${b.body.token}` },
-  body: JSON.stringify({ to: a.body.user.wethaq_id, type: 'answer', payload: JSON.stringify({ sdp: 'v=0\\r\\nmock-answer' }) })
+  body: JSON.stringify({ to: a.body.user.wethaq_id, type: 'answer', payload: JSON.stringify({ sdp: 'v=0\\r\\nmock-answer', callId: signalingCallId }) })
 });
 assert(callAnswer.response.status === 201 && callAnswer.body.id, 'call answer signaling failed');
 const answeredCallInbox = await request('/api/calls/inbox', {
@@ -178,7 +179,7 @@ assert(offlineCallInbox.response.ok && offlineCallInbox.body.calls?.some(c => c.
 const offlineCallEnd = await request('/api/calls/signal', {
   method: 'POST',
   headers: { authorization: `Bearer ${a.body.token}` },
-  body: JSON.stringify({ to: b.body.user.wethaq_id, type: 'end', payload: '{}' })
+  body: JSON.stringify({ to: b.body.user.wethaq_id, type: 'end', payload: JSON.stringify({ callId: `smoke-offline-${suffix}` }) })
 });
 assert(offlineCallEnd.response.status === 201, 'offline call end signal failed');
 const endedOfflineInbox = await request('/api/calls/inbox', {
