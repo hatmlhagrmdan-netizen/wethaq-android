@@ -267,6 +267,8 @@ const orderInbox=await request('/api/admin/shamcash/orders',{headers:{authorizat
 assert(orderInbox.response.ok&&orderInbox.body.orders?.some(o=>o.id===invoice.body.id&&o.transactionId===transferId),'founder could not review ShamCash transfer');
 const approvePayment=await request(`/api/admin/shamcash/orders/${invoice.body.id}/decision`,{method:'POST',headers:{authorization:`Bearer ${shamCashAdminToken}`},body:JSON.stringify({decision:'approve'})});
 assert(approvePayment.response.ok&&approvePayment.body.status==='paid','founder ShamCash approval failed');
+const duplicateApproval=await request(`/api/admin/shamcash/orders/${invoice.body.id}/decision`,{method:'POST',headers:{authorization:`Bearer ${shamCashAdminToken}`},body:JSON.stringify({decision:'approve'})});
+assert(duplicateApproval.response.status===409,'a ShamCash invoice was approved more than once');
 const paidOrder=await request(`/api/payments/shamcash/orders/${invoice.body.id}`,{headers:{authorization:`Bearer ${a.body.token}`}});
 assert(paidOrder.response.ok&&paidOrder.body.status==='paid'&&paidOrder.body.claimCode,'approved payment did not issue an admin claim code');
 const secondPaidRead=await request(`/api/payments/shamcash/orders/${invoice.body.id}`,{headers:{authorization:`Bearer ${a.body.token}`}});
