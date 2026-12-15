@@ -136,6 +136,10 @@ const callOffer = await request('/api/calls/signal', {
   body: JSON.stringify({ to: b.body.user.wethaq_id, type: 'offer', payload: JSON.stringify({ sdp: 'v=0\\r\\nmock-offer' }) })
 });
 assert(callOffer.response.status === 201 && callOffer.body.id, 'call offer signaling failed');
+const pendingCallInbox = await request('/api/calls/inbox', {
+  headers: { authorization: `Bearer ${b.body.token}` }
+});
+assert(pendingCallInbox.response.ok && pendingCallInbox.body.calls?.some(c => c.signal_id === callOffer.body.id), 'active incoming offer missing from call inbox');
 const receivedOffer = await wsEvent;
 const callSignalLatencyMs = Math.round(performance.now() - callSignalStartedAt);
 assert(receivedOffer.from?.wethaq_id === a.body.user.wethaq_id, 'call offer sender mismatch');
@@ -146,6 +150,10 @@ const callAnswer = await request('/api/calls/signal', {
   body: JSON.stringify({ to: a.body.user.wethaq_id, type: 'answer', payload: JSON.stringify({ sdp: 'v=0\\r\\nmock-answer' }) })
 });
 assert(callAnswer.response.status === 201 && callAnswer.body.id, 'call answer signaling failed');
+const answeredCallInbox = await request('/api/calls/inbox', {
+  headers: { authorization: `Bearer ${b.body.token}` }
+});
+assert(answeredCallInbox.response.ok && !answeredCallInbox.body.calls?.some(c => c.signal_id === callOffer.body.id), 'answered offer still appears in the call inbox');
 const fallback = await request(`/api/calls/signals/${encodeURIComponent(a.body.user.wethaq_id)}`, {
   headers: { authorization: `Bearer ${b.body.token}` }
 });
@@ -157,6 +165,27 @@ const callEnd = await request('/api/calls/signal', {
 });
 assert(callEnd.response.status === 201, 'call end signaling failed');
 wsB.close();
+const offlineCallOffer = await request('/api/calls/signal', {
+  method: 'POST',
+  headers: { authorization: `Bearer ${a.body.token}` },
+  body: JSON.stringify({ to: b.body.user.wethaq_id, type: 'offer', payload: JSON.stringify({ sdp: 'v=0\\r\\nmock-offline-offer', callId: `smoke-offline-${suffix}` }) })
+});
+assert(offlineCallOffer.response.status === 201 && offlineCallOffer.body.id, 'offline recipient offer was not stored');
+const offlineCallInbox = await request('/api/calls/inbox', {
+  headers: { authorization: `Bearer ${b.body.token}` }
+});
+assert(offlineCallInbox.response.ok && offlineCallInbox.body.calls?.some(c => c.signal_id === offlineCallOffer.body.id && c.payload.includes('mock-offline-offer')), 'call inbox did not recover an offer while recipient WebSocket was disconnected');
+const offlineCallEnd = await request('/api/calls/signal', {
+  method: 'POST',
+  headers: { authorization: `Bearer ${a.body.token}` },
+  body: JSON.stringify({ to: b.body.user.wethaq_id, type: 'end', payload: '{}' })
+});
+assert(offlineCallEnd.response.status === 201, 'offline call end signal failed');
+const endedOfflineInbox = await request('/api/calls/inbox', {
+  headers: { authorization: `Bearer ${b.body.token}` }
+});
+assert(endedOfflineInbox.response.ok && !endedOfflineInbox.body.calls?.some(c => c.signal_id === offlineCallOffer.body.id), 'ended offline offer remained in call inbox');
+
 
 // Server-backed call-history contract: missed calls are synchronized across devices,
 // while explicitly ended/answered calls never appear in the missed-call feed.
