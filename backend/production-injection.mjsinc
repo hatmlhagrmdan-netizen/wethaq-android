@@ -263,7 +263,7 @@ app.post('/api/admin/shamcash/orders/:id/decision',founderAdminAuth,(req,res)=>{
  const order=db.prepare('SELECT * FROM shamcash_payment_orders WHERE id=?').get(id);
  if(!order)return res.status(404).json({error:'payment_order_not_found'});
  if(order.status!=='submitted'||!order.transaction_id)return res.status(409).json({error:'payment_not_submitted'});
- if(decision==='reject'){db.prepare("UPDATE shamcash_payment_orders SET status='rejected',rejection_reason=?,reviewed_at=?,reviewed_by=? WHERE id=? AND status='submitted'").run(reason||'لم تتم مطابقة التحويل',now(),Number(req.adminRow.user_id),id);audit(req.adminRow.user_id,order.user_id,'shamcash_payment_rejected',order.role,JSON.stringify({order_id:id,transaction_id:order.transaction_id,reason}));return res.json({ok:true,status:'rejected'});}
+ if(decision==='reject'){const rejected=db.prepare("UPDATE shamcash_payment_orders SET status='rejected',rejection_reason=?,reviewed_at=?,reviewed_by=? WHERE id=? AND status='submitted'").run(reason||'لم تتم مطابقة التحويل',now(),Number(req.adminRow.user_id),id);if(rejected.changes!==1)return res.status(409).json({error:'payment_already_reviewed'});audit(req.adminRow.user_id,order.user_id,'shamcash_payment_rejected',order.role,JSON.stringify({order_id:id,transaction_id:order.transaction_id,reason}));return res.json({ok:true,status:'rejected'});}
  const user=db.prepare('SELECT id,name,wethaq_id FROM users WHERE id=?').get(Number(order.user_id));if(!user)return res.status(404).json({error:'user_not_found'});
  const existing=db.prepare('SELECT * FROM admin_roles WHERE user_id=?').get(Number(order.user_id));
  const existingValid=existing&&Number(existing.active)===1&&(!existing.subscription_expires_at||new Date(existing.subscription_expires_at)>new Date());
@@ -274,9 +274,10 @@ app.post('/api/admin/shamcash/orders/:id/decision',founderAdminAuth,(req,res)=>{
  const expires=new Date(Math.max(nowDate.getTime(),currentExpiry.getTime())+365*24*60*60*1000).toISOString();
  const newAssignment=!existingValid,code=newAssignment?newAdminCode():null,codeVersion=newAssignment?Number(existing?.code_version||0)+1:Number(existing.code_version||1),codeHash=code?hashAdminCode(code):existing.code_hash,appointedAt=now();
  const activate=db.transaction(()=>{
+  const approved=db.prepare("UPDATE shamcash_payment_orders SET status='paid',reviewed_at=?,reviewed_by=?,claim_code=? WHERE id=? AND status='submitted'").run(appointedAt,Number(req.adminRow.user_id),code,id);
+  if(approved.changes!==1)throw new Error('payment_already_reviewed');
   if(existing)db.prepare('UPDATE admin_roles SET role=?,code_hash=?,subscription_expires_at=?,appointed_by=?,appointed_by_role=?,appointed_at=?,active=1,code_version=? WHERE user_id=?').run(order.role,codeHash,expires,Number(req.adminRow.user_id),'founder',appointedAt,codeVersion,Number(order.user_id));
   else db.prepare('INSERT INTO admin_roles(user_id,role,code_hash,subscription_expires_at,appointed_by,appointed_by_role,appointed_at,active,code_version) VALUES(?,?,?,?,?,?,?,?,?)').run(Number(order.user_id),order.role,codeHash,expires,Number(req.adminRow.user_id),'founder',appointedAt,1,codeVersion);
-  db.prepare("UPDATE shamcash_payment_orders SET status='paid',reviewed_at=?,reviewed_by=?,claim_code=? WHERE id=? AND status='submitted'").run(appointedAt,Number(req.adminRow.user_id),code,id);
   db.prepare('INSERT INTO user_action_notifications(target_user_id,actor_user_id,action_type,title,body) VALUES(?,?,?,?,?)').run(Number(order.user_id),Number(req.adminRow.user_id),'shamcash_payment_approved','تم تفعيل الاشتراك','تم اعتماد دفعتك عبر شام كاش وتفعيل منصب '+(policy.label||order.role)+' لمدة سنة.');
   audit(req.adminRow.user_id,order.user_id,'shamcash_payment_approved',order.role,JSON.stringify({order_id:id,transaction_id:order.transaction_id,amount_syp:order.amount_syp,expires_at:expires}));
  });
