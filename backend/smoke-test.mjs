@@ -233,6 +233,21 @@ assert(founderAdminLogin.response.ok && founderAdminLogin.body.role === 'founder
 
 // Sham Cash integration is manually verified by the founder; CI checks order and entitlement state only.
 const shamCashAdminToken=founderAdminLogin.body.token;
+
+// Role reactivation must emit a fresh assignment action, not leave the user with only a removal notice.
+const reactivationUser=await request('/api/identity',{method:'POST',body:JSON.stringify({name:`اختبار إعادة تفعيل المنصب ${suffix}`,birthYear:1997,personalCode:'752406',deviceKey:`reactivation-device-${suffix}`})});
+assert(reactivationUser.response.status===201&&reactivationUser.body.token,'role reactivation test identity failed');
+const firstRoleAssignment=await request('/api/admin/assign',{method:'POST',headers:{authorization:`Bearer ${shamCashAdminToken}`},body:JSON.stringify({wethaqId:reactivationUser.body.user.wethaq_id,name:`اختبار إعادة تفعيل المنصب ${suffix}`,birthYear:1997,personalCode:'752406',role:'admin_member'})});
+assert(firstRoleAssignment.response.status===201,'initial role assignment for reactivation test failed');
+const roleRemoval=await request('/api/admin/remove-role',{method:'POST',headers:{authorization:`Bearer ${shamCashAdminToken}`},body:JSON.stringify({wethaqId:reactivationUser.body.user.wethaq_id})});
+assert(roleRemoval.response.ok,'role removal for reactivation test failed');
+const secondRoleAssignment=await request('/api/admin/assign',{method:'POST',headers:{authorization:`Bearer ${shamCashAdminToken}`},body:JSON.stringify({wethaqId:reactivationUser.body.user.wethaq_id,name:`اختبار إعادة تفعيل المنصب ${suffix}`,birthYear:1997,personalCode:'752406',role:'admin_member'})});
+assert(secondRoleAssignment.response.status===201,'role reactivation failed');
+const reactivationActions=await request('/api/me/actions',{headers:{authorization:`Bearer ${reactivationUser.body.token}`}});
+assert(reactivationActions.response.ok,'could not read role reactivation actions');
+assert(reactivationActions.body.actions?.filter(x=>x.action_type==='role_assigned').length>=2,'role reactivation did not emit a new assignment action');
+assert(reactivationActions.body.actions?.some(x=>x.action_type==='role_removed'),'role removal action missing in reactivation test');
+
 const planSetup=await request('/api/admin/shamcash/plans',{method:'POST',headers:{authorization:`Bearer ${shamCashAdminToken}`},body:JSON.stringify({plans:[{role:'premium',priceSyp:12500}]})});
 assert(planSetup.response.ok,'founder could not set ShamCash plan amount');
 const paidPlanDirectAssign=await request('/api/admin/assign',{method:'POST',headers:{authorization:`Bearer ${shamCashAdminToken}`},body:JSON.stringify({wethaqId:b.body.user.wethaq_id,name:`مستخدم وثاق ${suffix}`,birthYear:1996,personalCode:'641205',role:'premium'})});
@@ -266,10 +281,18 @@ const reusedTransfer=await request(`/api/payments/shamcash/orders/${secondInvoic
 assert(reusedTransfer.response.status===409&&reusedTransfer.body.error==='transaction_id_already_used','duplicate ShamCash transaction ID was accepted');
 const temporaryBan=await request('/api/admin/rbac/ban',{method:'POST',headers:{authorization:`Bearer ${shamCashAdminToken}`},body:JSON.stringify({wethaqId:b.body.user.wethaq_id,minutes:5,reason:'اختبار إزالة الحظر'})});
 assert(temporaryBan.response.ok,'founder could not set a temporary ban for unban regression');
+const updatedBan=await request('/api/admin/rbac/ban',{method:'POST',headers:{authorization:`Bearer ${shamCashAdminToken}`},body:JSON.stringify({wethaqId:b.body.user.wethaq_id,minutes:10,reason:'تحديث مدة الحظر للاختبار'})});
+assert(updatedBan.response.ok,'founder could not update an existing ban');
 const bannedActionAck=await request('/api/me/actions/delivered',{method:'POST',headers:{authorization:`Bearer ${b.body.token}`},body:JSON.stringify({ids:Array.from({length:100},(_,i)=>i+1)})});
 assert(bannedActionAck.response.ok&&Number(bannedActionAck.body.count)>0,'banned account could not acknowledge its own action notification delivery');
 const unban=await request('/api/admin/unban',{method:'POST',headers:{authorization:`Bearer ${shamCashAdminToken}`},body:JSON.stringify({wethaqId:b.body.user.wethaq_id})});
 assert(unban.response.ok&&Number(unban.body.removed)===1,'founder unban route did not parse and remove the target ban');
+const banActions=await request('/api/me/actions',{headers:{authorization:`Bearer ${b.body.token}`}});
+assert(banActions.response.ok,'could not read ban notification history after unban');
+const banActionTypes=(banActions.body.actions||[]).map(x=>x.action_type);
+assert(banActionTypes.includes('user_banned'),'initial ban notification missing');
+assert(banActionTypes.includes('user_ban_updated'),'updated ban notification missing');
+assert(banActionTypes.filter(x=>x==='ban_removed').length===1,'replacing a ban emitted a false unban notification');
 
 // Complaints must be stored only in the dedicated founder inbox, never as chat messages or contacts.
 const complaintText=`شكوى اختبار مستقلة ${suffix}`;
