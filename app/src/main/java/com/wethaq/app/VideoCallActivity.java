@@ -178,7 +178,7 @@ public final class VideoCallActivity extends Activity {
                     if(configuredIceServers.isEmpty())throw new IllegalStateException("ICE servers missing");
                     boolean turnConfigured=root.optBoolean("turnConfigured",false);
                     handler.post(()->{if(!cleaned)status.setText(turnConfigured?"تم تحميل TURN الإنتاجي — بدء المكالمة":"تم تحميل ICE — بدء المكالمة المباشرة");});
-                    try{callEngine.execute(this::startCallEngine);}catch(RejectedExecutionException e){handler.post(()->fail("تعذر تشغيل محرك المكالمة"));}
+                    try{callEngine.execute(VideoCallActivity.this::startCallEngine);}catch(RejectedExecutionException e){handler.post(()->fail("تعذر تشغيل محرك المكالمة"));}
                 }catch(Exception e){runOnUiThread(()->fail("إعدادات ICE غير صالحة"));}
             }
         });
