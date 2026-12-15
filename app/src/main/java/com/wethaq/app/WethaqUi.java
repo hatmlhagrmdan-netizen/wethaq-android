@@ -16,6 +16,11 @@ import org.json.*;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -23,6 +28,11 @@ public final class WethaqUi{
     private static final int GOLD=Color.rgb(238,199,91),GOLD_SOFT=Color.rgb(255,230,157),DARK=Color.rgb(5,18,30),PRESSED=Color.rgb(18,65,79),MUTED=Color.rgb(169,190,202),TEAL=Color.rgb(78,211,190);
     private static final ExecutorService AVATAR_EXECUTOR=Executors.newFixedThreadPool(3);
     private static final LruCache<String,Bitmap> AVATAR_CACHE=new LruCache<String,Bitmap>(4096){@Override protected int sizeOf(String key,Bitmap value){return Math.max(1,value.getByteCount()/1024);}};
+    private static final Object CONTACT_INDEX_LOCK=new Object();
+    private static String cachedContactOwner="";
+    private static String cachedContactJson=null;
+    private static Map<String,String> cachedContactIds=Collections.emptyMap();
+    private static final Map<String,List<DrawableConsumer>> AVATAR_WAITERS=new HashMap<>();
     private static final String API=WethaqConfig.API;
     private WethaqUi(){}
 
@@ -304,39 +314,78 @@ public final class WethaqUi{
         if(id==null||!id.matches("[A-Za-z0-9_]{3,120}")||token==null||token.isEmpty())return;
         Bitmap cached=AVATAR_CACHE.get(id);
         if(cached!=null){consumer.accept(new CircularBitmapDrawable(cached));return;}
-        AVATAR_EXECUTOR.execute(()->{
-            HttpURLConnection c=null;
-            try{
-                c=(HttpURLConnection)new URL(API+"/api/users/"+URLEncoder.encode(id,"UTF-8")+"/avatar").openConnection();
-                c.setRequestProperty("Authorization","Bearer "+token);
-                c.setConnectTimeout(3500);
-                c.setReadTimeout(5000);
-                c.setUseCaches(true);
-                if(c.getResponseCode()!=200)return;
-                ByteArrayOutputStream out=new ByteArrayOutputStream();
-                try(InputStream in=c.getInputStream()){
-                    byte[] z=new byte[4096];int n;
-                    while((n=in.read(z))!=-1)out.write(z,0,n);
+        synchronized(AVATAR_WAITERS){
+            cached=AVATAR_CACHE.get(id);
+            if(cached!=null){consumer.accept(new CircularBitmapDrawable(cached));return;}
+            List<DrawableConsumer> pending=AVATAR_WAITERS.get(id);
+            if(pending!=null){pending.add(consumer);return;}
+            pending=new ArrayList<>();
+            pending.add(consumer);
+            AVATAR_WAITERS.put(id,pending);
+        }
+        try{
+            AVATAR_EXECUTOR.execute(()->{
+                HttpURLConnection c=null;
+                Drawable loaded=null;
+                try{
+                    c=(HttpURLConnection)new URL(API+"/api/users/"+URLEncoder.encode(id,"UTF-8")+"/avatar").openConnection();
+                    c.setRequestProperty("Authorization","Bearer "+token);
+                    c.setConnectTimeout(3500);
+                    c.setReadTimeout(5000);
+                    c.setUseCaches(true);
+                    if(c.getResponseCode()==200){
+                        ByteArrayOutputStream out=new ByteArrayOutputStream();
+                        try(InputStream in=c.getInputStream()){
+                            byte[] z=new byte[4096];int n;
+                            while((n=in.read(z))!=-1)out.write(z,0,n);
+                        }
+                        String data=new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8)).optString("imageBase64","");
+                        if(!data.isEmpty()){
+                            byte[] raw=android.util.Base64.decode(data,android.util.Base64.DEFAULT);
+                            Bitmap bm=BitmapFactory.decodeByteArray(raw,0,raw.length);
+                            if(bm!=null){AVATAR_CACHE.put(id,bm);loaded=new CircularBitmapDrawable(bm);}
+                        }
+                    }
+                }catch(Exception ignored){
+                }finally{
+                    if(c!=null)c.disconnect();
+                    List<DrawableConsumer> pending;
+                    synchronized(AVATAR_WAITERS){pending=AVATAR_WAITERS.remove(id);}
+                    if(loaded!=null&&pending!=null)for(DrawableConsumer waiter:pending)try{waiter.accept(loaded);}catch(Exception ignored){}
                 }
-                String data=new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8)).optString("imageBase64","");
-                if(data.isEmpty())return;
-                byte[] raw=android.util.Base64.decode(data,android.util.Base64.DEFAULT);
-                Bitmap bm=BitmapFactory.decodeByteArray(raw,0,raw.length);
-                if(bm!=null){AVATAR_CACHE.put(id,bm);consumer.accept(new CircularBitmapDrawable(bm));}
-            }catch(Exception ignored){
-            }finally{if(c!=null)c.disconnect();}
-        });
+            });
+        }catch(RuntimeException e){
+            synchronized(AVATAR_WAITERS){AVATAR_WAITERS.remove(id);}
+        }
     }
 
     public static String contactIdForName(android.content.Context c,String name){
+        if(c==null||name==null||name.isEmpty())return "";
         try{
-            String id=c.getSharedPreferences("wethaq",0).getString("wethaq_id","guest");JSONArray a=new JSONArray(c.getSharedPreferences("wethaq",0).getString("saved_contacts_"+id,"[]"));
-            for(int i=0;i<a.length();i++){
-                JSONObject o=a.optJSONObject(i);
-                if(o!=null&&name.equals(o.optString("name")))return o.optString("wethaq_id");
+            android.content.SharedPreferences preferences=c.getSharedPreferences("wethaq",0);
+            String owner=preferences.getString("wethaq_id","guest");
+            String json=preferences.getString("saved_contacts_"+owner,"[]");
+            Map<String,String> index;
+            synchronized(CONTACT_INDEX_LOCK){
+                if(!owner.equals(cachedContactOwner)||!json.equals(cachedContactJson)){
+                    HashMap<String,String> rebuilt=new HashMap<>();
+                    JSONArray contacts=new JSONArray(json);
+                    for(int i=0;i<contacts.length();i++){
+                        JSONObject item=contacts.optJSONObject(i);
+                        if(item==null)continue;
+                        String contactName=item.optString("name","");
+                        String contactId=item.optString("wethaq_id","");
+                        if(!contactName.isEmpty()&&!contactId.isEmpty()&&!rebuilt.containsKey(contactName))rebuilt.put(contactName,contactId);
+                    }
+                    cachedContactOwner=owner;
+                    cachedContactJson=json;
+                    cachedContactIds=rebuilt;
+                }
+                index=cachedContactIds;
             }
-        }catch(Exception ignored){}
-        return "";
+            String found=index.get(name);
+            return found==null?"":found;
+        }catch(Exception ignored){return "";}
     }
 
     private static final class CircularBitmapDrawable extends Drawable{
