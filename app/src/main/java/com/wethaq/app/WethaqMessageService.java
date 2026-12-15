@@ -23,6 +23,7 @@ public final class WethaqMessageService extends Service {
     private static final String CALL_SIGNAL_ACTION="com.wethaq.CALL_SIGNAL";
     private final LinkedHashSet<String> seenMessageIds=new LinkedHashSet<>();
     private final LinkedHashSet<String> seenActionIds=new LinkedHashSet<>();
+    private final LinkedHashSet<String> seenCallOfferIds=new LinkedHashSet<>();
     private OkHttpClient client;
     private WebSocket socket;
     private boolean stopping;
@@ -50,7 +51,7 @@ public final class WethaqMessageService extends Service {
     }
 
     private Notification baseNotification(String text){return new NotificationCompat.Builder(this,SERVICE_CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_email).setContentTitle("وَثاق").setContentText(text).setOngoing(true).setCategory(NotificationCompat.CATEGORY_SERVICE).build();}
-    private void connect(){if(stopping)return;String token=getSharedPreferences("wethaq",MODE_PRIVATE).getString("token","");if(token.length()<10){scheduleReconnect();return;}try{Request r=new Request.Builder().url(WethaqConfig.WS).header("Authorization","Bearer "+token).build();socket=client.newWebSocket(r,new WebSocketListener(){@Override public void onOpen(WebSocket w,Response x){reconnectHandler.removeCallbacks(reconnectRunnable);reconnectDelayMs=3000;update("متصل — استقبال الرسائل والمكالمات والإجراءات فعال");syncPendingNotifications();}@Override public void onMessage(WebSocket w,String text){handle(text);}@Override public void onClosed(WebSocket w,int code,String reason){socket=null;scheduleReconnect();}@Override public void onFailure(WebSocket w,Throwable t,Response r){socket=null;scheduleReconnect();}});}catch(Exception e){scheduleReconnect();}}
+    private void connect(){if(stopping)return;String token=getSharedPreferences("wethaq",MODE_PRIVATE).getString("token","");if(token.length()<10){scheduleReconnect();return;}try{Request r=new Request.Builder().url(WethaqConfig.WS).header("Authorization","Bearer "+token).build();socket=client.newWebSocket(r,new WebSocketListener(){@Override public void onOpen(WebSocket w,Response x){reconnectHandler.removeCallbacks(reconnectRunnable);reconnectDelayMs=3000;update("متصل — استقبال الرسائل والمكالمات والإجراءات فعال");syncPendingNotifications();syncPendingCallOffers();}@Override public void onMessage(WebSocket w,String text){handle(text);}@Override public void onClosed(WebSocket w,int code,String reason){socket=null;scheduleReconnect();}@Override public void onFailure(WebSocket w,Throwable t,Response r){socket=null;scheduleReconnect();}});}catch(Exception e){scheduleReconnect();}}
     private void scheduleReconnect(){if(stopping)return;reconnectHandler.removeCallbacks(reconnectRunnable);reconnectHandler.postDelayed(reconnectRunnable,reconnectDelayMs);reconnectDelayMs=Math.min(reconnectDelayMs*2,30000);}
     private void update(String text){NotificationManager nm=getSystemService(NotificationManager.class);if(nm!=null)nm.notify(FOREGROUND_ID,baseNotification(text));}
     private boolean firstTimeAction(String id){synchronized(seenActionIds){if(seenActionIds.contains(id))return false;if(seenActionIds.size()>=256){java.util.Iterator<String> it=seenActionIds.iterator();if(it.hasNext()){it.next();it.remove();}}seenActionIds.add(id);return true;}}
@@ -96,8 +97,8 @@ public final class WethaqMessageService extends Service {
                 if(actionId>0){java.util.ArrayList<Integer> acknowledged=new java.util.ArrayList<>();acknowledged.add(actionId);acknowledgeActions(acknowledged);}
             }else if("call".equals(event)){
                 JSONObject from=o.optJSONObject("from");String id=from==null?"":from.optString("wethaq_id","");String name=from==null?"مستخدم":from.optString("name","مستخدم");String type=o.optString("type","");String payload=o.optString("payload","");publishCallSignal(id,type,payload,o.optLong("signal_id",0));
-                if("offer".equals(type)&&!id.isEmpty())showIncomingCall(id,name,!payload.contains("m=video"),payload);
-                else if("end".equals(type)&&!id.isEmpty()){long pending=CallHistory.pendingFor(this,id);if(pending>0){CallHistory.setStatus(this,pending,CallHistory.MISSED);broadcastCallHistoryChanged(id);showMissedCallNotification(id,name);}CallHistory.clearPending(this,id);cancelIncomingCallNotification();}
+                if("offer".equals(type)&&!id.isEmpty()){long offerId=o.optLong("signal_id",0);if(offerId<=0||firstTimeCallOffer(offerId))showIncomingCall(id,name,!payload.contains("m=video"),payload,offerId);}
+                else if("end".equals(type)&&!id.isEmpty()){long pending=CallHistory.pendingFor(this,id);if(pending>0){CallHistory.setStatus(this,pending,CallHistory.MISSED);broadcastCallHistoryChanged(id);showMissedCallNotification(id,name);}CallHistory.clearPending(this,id);cancelIncomingCallNotification(id);}
             }
         }catch(Exception ignored){}
     }
@@ -157,14 +158,49 @@ public final class WethaqMessageService extends Service {
             });
         }catch(Exception ignored){}
     }
+    private boolean firstTimeCallOffer(long id){
+        String key=String.valueOf(id);
+        synchronized(seenCallOfferIds){
+            if(seenCallOfferIds.contains(key))return false;
+            if(seenCallOfferIds.size()>=256){java.util.Iterator<String> it=seenCallOfferIds.iterator();if(it.hasNext()){it.next();it.remove();}}
+            seenCallOfferIds.add(key);return true;
+        }
+    }
+
+    // Recover calls that were stored while this device had no live WebSocket.
+    private void syncPendingCallOffers(){
+        final String token=getSharedPreferences("wethaq",MODE_PRIVATE).getString("token","");
+        if(token.length()<10||client==null)return;
+        Request request=new Request.Builder().url(WethaqConfig.API+"/api/calls/inbox").header("Authorization","Bearer "+token).get().build();
+        client.newCall(request).enqueue(new Callback(){
+            @Override public void onFailure(Call call,java.io.IOException e){}
+            @Override public void onResponse(Call call,Response response){
+                try(Response r=response){
+                    if(!r.isSuccessful()||r.body()==null)return;
+                    JSONArray calls=new JSONObject(r.body().string()).optJSONArray("calls");
+                    if(calls==null)return;
+                    for(int i=0;i<calls.length();i++){
+                        JSONObject callItem=calls.optJSONObject(i);if(callItem==null)continue;
+                        long signalId=callItem.optLong("signal_id",0);
+                        String senderId=callItem.optString("sender_wethaq_id","");
+                        String senderName=callItem.optString("sender_name","مستخدم");
+                        String payload=callItem.optString("payload","");
+                        if(signalId>0&&!senderId.isEmpty()&&!payload.isEmpty()&&firstTimeCallOffer(signalId)){
+                            showIncomingCall(senderId,senderName,!payload.contains("m=video"),payload,signalId);
+                        }
+                    }
+                }catch(Exception ignored){}
+            }
+        });
+    }
     private void acknowledgeMessages(java.util.ArrayList<Integer> ids){if(ids==null||ids.isEmpty())return;String token=getSharedPreferences("wethaq",MODE_PRIVATE).getString("token","");if(token.length()<10)return;try{org.json.JSONArray a=new org.json.JSONArray();for(Integer id:ids)a.put(id);JSONObject body=new JSONObject();body.put("ids",a);Request r=new Request.Builder().url(WethaqConfig.API+"/api/messages/notifications/delivered").header("Authorization","Bearer "+token).header("Content-Type","application/json").post(RequestBody.create(body.toString(),MediaType.parse("application/json"))).build();client.newCall(r).enqueue(new Callback(){@Override public void onFailure(Call c,java.io.IOException e){}@Override public void onResponse(Call c,Response r){r.close();}});}catch(Exception ignored){}}
     private void acknowledgeActions(java.util.ArrayList<Integer> ids){if(ids==null||ids.isEmpty())return;String token=getSharedPreferences("wethaq",MODE_PRIVATE).getString("token","");if(token.length()<10)return;try{org.json.JSONArray a=new org.json.JSONArray();for(Integer id:ids)a.put(id);JSONObject body=new JSONObject();body.put("ids",a);Request r=new Request.Builder().url(WethaqConfig.API+"/api/me/actions/delivered").header("Authorization","Bearer "+token).header("Content-Type","application/json").post(RequestBody.create(body.toString(),MediaType.parse("application/json"))).build();client.newCall(r).enqueue(new Callback(){@Override public void onFailure(Call c,java.io.IOException e){}@Override public void onResponse(Call c,Response r){r.close();}});}catch(Exception ignored){}}
     private void showMessage(String title,String senderId,String body){NotificationCompat.Builder b=new NotificationCompat.Builder(this,messageChannel()).setSmallIcon(android.R.drawable.ic_dialog_email).setContentTitle(title).setContentText(body).setStyle(new NotificationCompat.BigTextStyle().bigText(body)).setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_MAX).setCategory(NotificationCompat.CATEGORY_MESSAGE).setDefaults(NotificationCompat.DEFAULT_ALL);setConversationIntent(b,senderId,title);NotificationManager nm=getSystemService(NotificationManager.class);if(nm!=null)nm.notify((int)(System.currentTimeMillis()&0x7fffffff),b.build());}
     private void showAdminMessageNotification(String title,String sender,String senderId,String body,int messageId){String preview=body==null?"":body.replace('\n',' ').trim();if(preview.length()>140)preview=preview.substring(0,140)+"…";NotificationCompat.Builder b=new NotificationCompat.Builder(this,MESSAGE_CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_alert).setContentTitle(title).setContentText(preview.isEmpty()?"لديك رسالة إدارية جديدة":preview).setStyle(new NotificationCompat.BigTextStyle().bigText(body==null?"":body)).setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_MAX).setCategory(NotificationCompat.CATEGORY_EVENT).setDefaults(NotificationCompat.DEFAULT_ALL);setConversationIntent(b,senderId,sender);NotificationManager nm=getSystemService(NotificationManager.class);if(nm!=null){int id=messageId>0?ADMIN_NOTIFICATION_ID_BASE+messageId:(int)(System.currentTimeMillis()&0x7fffffff);nm.notify(id,b.build());}}
     private void showActionNotification(String title,String actor,String body,int actionId){String full=actor==null||actor.isEmpty()?body:body+"\nالمنفذ: "+actor;NotificationCompat.Builder b=new NotificationCompat.Builder(this,MESSAGE_CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("🔔 "+title).setContentText(body).setStyle(new NotificationCompat.BigTextStyle().bigText(full)).setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_MAX).setCategory(NotificationCompat.CATEGORY_EVENT).setDefaults(NotificationCompat.DEFAULT_ALL);Intent i=new Intent(this,MainActivity.class);i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP);PendingIntent pi=PendingIntent.getActivity(this,Math.max(1,actionId),i,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);b.setContentIntent(pi);NotificationManager nm=getSystemService(NotificationManager.class);if(nm!=null)nm.notify(actionId>0?ACTION_NOTIFICATION_ID_BASE+actionId:(int)(System.currentTimeMillis()&0x7fffffff),b.build());}
     private void setConversationIntent(NotificationCompat.Builder b,String senderId,String title){if(senderId==null||senderId.isEmpty())return;Intent i=new Intent(this,ProfessionalConversationActivity.class);i.putExtra("notification_target",senderId);i.putExtra("notification_name",title);i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP);PendingIntent pi=PendingIntent.getActivity(this,Math.abs(senderId.hashCode()),i,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);b.setContentIntent(pi);}
-    private void showIncomingCall(String target,String name,boolean audioOnly,String offerPayload){long recordId=CallHistory.pendingFor(this,target);if(recordId==0)recordId=CallHistory.record(this,target,name,audioOnly,false,CallHistory.PENDING_INCOMING);Intent i=new Intent(this,VideoCallActivity.class);i.putExtra("target",target);i.putExtra("name",name);i.putExtra("audioOnly",audioOnly);i.putExtra("incomingOffer",offerPayload);i.putExtra("call_record_id",recordId);i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);PendingIntent pi=PendingIntent.getActivity(this,(target+name).hashCode(),i,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);NotificationCompat.Builder b=new NotificationCompat.Builder(this,CALL_CHANNEL).setSmallIcon(android.R.drawable.sym_call_incoming).setContentTitle((audioOnly?"مكالمة صوتية واردة من ":"مكالمة فيديو واردة من ")+name).setContentText("اضغط للرد على المكالمة").setContentIntent(pi).setFullScreenIntent(pi,true).setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_MAX).setCategory(NotificationCompat.CATEGORY_CALL).setOngoing(true).setTimeoutAfter(60000).setDefaults(NotificationCompat.DEFAULT_ALL);NotificationManager nm=getSystemService(NotificationManager.class);if(nm!=null)nm.notify(4102,b.build());}
-    private void cancelIncomingCallNotification(){try{NotificationManager nm=getSystemService(NotificationManager.class);if(nm!=null)nm.cancel(4102);}catch(Exception ignored){}}
+    private void showIncomingCall(String target,String name,boolean audioOnly,String offerPayload,long signalId){long recordId=CallHistory.pendingFor(this,target);if(recordId==0)recordId=CallHistory.record(this,target,name,audioOnly,false,CallHistory.PENDING_INCOMING);Intent i=new Intent(this,VideoCallActivity.class);i.putExtra("target",target);i.putExtra("name",name);i.putExtra("audioOnly",audioOnly);i.putExtra("incomingOffer",offerPayload);i.putExtra("call_record_id",recordId);i.putExtra("call_signal_id",signalId);i.setAction("com.wethaq.OPEN_CALL."+(signalId>0?String.valueOf(signalId):target));i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);PendingIntent pi=PendingIntent.getActivity(this,(target+name).hashCode(),i,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);NotificationCompat.Builder b=new NotificationCompat.Builder(this,CALL_CHANNEL).setSmallIcon(android.R.drawable.sym_call_incoming).setContentTitle((audioOnly?"مكالمة صوتية واردة من ":"مكالمة فيديو واردة من ")+name).setContentText("اضغط للرد على المكالمة").setContentIntent(pi).setFullScreenIntent(pi,true).setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_MAX).setCategory(NotificationCompat.CATEGORY_CALL).setOngoing(true).setTimeoutAfter(60000).setDefaults(NotificationCompat.DEFAULT_ALL);NotificationManager nm=getSystemService(NotificationManager.class);if(nm!=null)nm.notify("wethaq_call:"+target+":"+(signalId>0?String.valueOf(signalId):String.valueOf(System.currentTimeMillis())),4102,b.build());}
+    private void cancelIncomingCallNotification(String senderId){try{if(senderId==null||senderId.isEmpty())return;NotificationManager nm=getSystemService(NotificationManager.class);if(nm==null)return;if(Build.VERSION.SDK_INT>=23){String prefix="wethaq_call:"+senderId+":";for(android.service.notification.StatusBarNotification active:nm.getActiveNotifications()){String tag=active.getTag();if(tag!=null&&tag.startsWith(prefix))nm.cancel(tag,active.getId());}}else{nm.cancel("wethaq_call:"+senderId,4102);}}catch(Exception ignored){}}
     @Override public int onStartCommand(Intent i,int flags,int startId){stopping=false;if(socket==null)connect();return START_STICKY;}
     @Override public void onDestroy(){stopping=true;reconnectHandler.removeCallbacks(reconnectRunnable);if(socket!=null){socket.close(1000,"service stopped");socket=null;}if(client!=null)client.dispatcher().executorService().shutdown();super.onDestroy();}
     @Override public android.os.IBinder onBind(Intent i){return null;}
