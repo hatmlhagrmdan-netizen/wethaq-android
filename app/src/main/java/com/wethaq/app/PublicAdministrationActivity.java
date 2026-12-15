@@ -138,6 +138,7 @@ public final class PublicAdministrationActivity extends Activity {
         }
         Button details=button("عرض الصلاحيات وطريقة الاشتراك");
         box.addView(details);details.setOnClickListener(v->showRoleDetails(role));
+        box.setOnClickListener(v->showRoleDetails(role));
         body.addView(box);
     }
     private String formatMoney(long amount){

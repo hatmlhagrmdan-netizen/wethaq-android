@@ -145,7 +145,7 @@ public final class AdminAccessActivity extends Activity {
     private void assign(EditText n,EditText b,EditText p,TextView result){if(!can("assign")){toast("التعيين غير متاح لمنصبك");return;}if(selectedAssignmentId.isEmpty()||selectedRole.isEmpty()){toast("تحقق من المستخدم واختر المنصب");return;}String code=p.getText().toString().trim();if(!code.matches("\\d{6,12}")){toast("الرقم الشخصي يجب أن يكون 6-12 أرقام");return;}try{JSONObject q=new JSONObject();q.put("wethaqId",selectedAssignmentId);q.put("name",n.getText().toString().trim());q.put("birthYear",Integer.parseInt(b.getText().toString().trim()));q.put("personalCode",code);q.put("role",selectedRole);requestStatus("POST","/api/admin/assign",q.toString(),adminToken,(status,response)->{
  if(status==402){result.setText("💳 هذا المنصب يتطلب اشتراكًا مدفوعًا عبر شام كاش. يجب على صاحب الحساب فتح وَثاق من هويته الشخصية، ثم الدخول إلى الاشتراك والدفع وإرسال رقم العملية للمؤسس للمراجعة.");toast("لا يمكن تثبيت المنصب قبل اعتماد الدفع عبر شام كاش.");return;}
  if(status<200||status>=300){String message=error(response);result.setText("❌ تعذر التعيين: "+message);toast("فشل التعيين: "+message);return;}
- try{JSONObject z=new JSONObject(response);String adminCode=z.optString("adminCode");JSONObject u=z.optJSONObject("user");result.setText("✅ تم تثبيت التعيين رسميًا\\n👤 "+(u==null?"":u.optString("name"))+"\\n🎖 "+localRole(z.optString("role"))+"\\n🔐 تم إنشاء رمز المنصب السري — استخدم زر النسخ أدناه.");showAdminCodeDialog(adminCode);}
+ try{JSONObject z=new JSONObject(response);String adminCode=z.optString("adminCode");JSONObject u=z.optJSONObject("user");result.setText("✅ تم تثبيت التعيين رسميًا\n👤 "+(u==null?"":u.optString("name"))+"\\n🎖 "+localRole(z.optString("role"))+"\\n🔐 تم إنشاء رمز المنصب السري — استخدم زر النسخ أدناه.");showAdminCodeDialog(adminCode);}
  catch(Exception e){toast("فشل قراءة نتيجة التعيين");}
 });}catch(Exception e){toast("بيانات التعيين غير صحيحة");}}
     private void showAdminCodeDialog(String code){if(code==null||code.isEmpty()){toast("لم يصل رمز المنصب");return;}LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(10),dp(4),dp(10),dp(4));TextView info=tv("رمز المنصب السري\nاحتفظ به ولا تشاركه إلا مع صاحب المنصب.",16,Color.WHITE);info.setGravity(Gravity.CENTER);TextView codeView=tv(code,20,gold());codeView.setGravity(Gravity.CENTER);codeView.setTextIsSelectable(true);box.addView(info);box.addView(codeView,new LinearLayout.LayoutParams(-1,dp(76)));new AlertDialog.Builder(this).setTitle("✅ تم إنشاء رمز المنصب").setView(box).setPositiveButton("📋 نسخ الرمز",(d,w)->copyText("رمز المنصب",code)).setNegativeButton("إغلاق",null).show();}
@@ -193,24 +193,24 @@ public final class AdminAccessActivity extends Activity {
         StringBuilder out=new StringBuilder();
         if(path.contains("login-history")){
             out.append("📅 التاريخ: ").append(e.optString("created_at","غير متوفر"));
-            out.append("\\n👤 الاسم: ").append(e.optString("name","غير متوفر"));
-            out.append("\\n🆔 معرف وَثاق: ").append(e.optString("wethaq_id","غير متوفر"));
-            out.append("\\n🔐 العملية: ").append(localLoginType(e.optString("login_type")));
+            out.append("\n👤 الاسم: ").append(e.optString("name","غير متوفر"));
+            out.append("\n🆔 معرف وَثاق: ").append(e.optString("wethaq_id","غير متوفر"));
+            out.append("\n🔐 العملية: ").append(localLoginType(e.optString("login_type")));
         }else if(path.contains("position-history")){
             out.append("📅 تاريخ التولي: ").append(e.optString("appointed_at","غير متوفر"));
-            out.append("\\n👤 الاسم: ").append(e.optString("name","غير متوفر"));
-            out.append("\\n🆔 معرف وَثاق: ").append(e.optString("wethaq_id","غير متوفر"));
-            out.append("\\n🎖 المنصب: ").append(e.optString("icon","")).append(' ').append(e.optString("role_label",localRole(e.optString("role"))));
-            out.append("\\n👑 عيّنه: ").append(e.optString("appointed_by_name","غير متوفر"));
-            out.append("\\n⏳ انتهاء الصلاحية: ").append(e.optString("expires_at","غير محدد"));
-            out.append("\\n🏁 تاريخ الانتهاء: ").append(e.optString("ended_at","ما زال قائمًا"));
+            out.append("\n👤 الاسم: ").append(e.optString("name","غير متوفر"));
+            out.append("\n🆔 معرف وَثاق: ").append(e.optString("wethaq_id","غير متوفر"));
+            out.append("\n🎖 المنصب: ").append(e.optString("icon","")).append(' ').append(e.optString("role_label",localRole(e.optString("role"))));
+            out.append("\n👑 عيّنه: ").append(e.optString("appointed_by_name","غير متوفر"));
+            out.append("\n⏳ انتهاء الصلاحية: ").append(e.optString("expires_at","غير محدد"));
+            out.append("\n🏁 تاريخ الانتهاء: ").append(e.optString("ended_at","ما زال قائمًا"));
         }else{
             out.append("📅 التاريخ: ").append(e.optString("created_at","غير متوفر"));
-            out.append("\\n⚙️ العملية: ").append(localAction(e.optString("action")));
-            out.append("\\n🎖 المنصب: ").append(localRole(e.optString("role")));
-            out.append("\\n👤 المنفذ: ").append(e.optString("actor_name","غير متوفر"));
-            String target=e.optString("target_name","");if(!target.isEmpty())out.append("\\n🎯 المستهدف: ").append(target);
-            String details=e.optString("details","");if(!details.isEmpty())out.append("\\n📝 التفاصيل: ").append(details);
+            out.append("\n⚙️ العملية: ").append(localAction(e.optString("action")));
+            out.append("\n🎖 المنصب: ").append(localRole(e.optString("role")));
+            out.append("\n👤 المنفذ: ").append(e.optString("actor_name","غير متوفر"));
+            String target=e.optString("target_name","");if(!target.isEmpty())out.append("\n🎯 المستهدف: ").append(target);
+            String details=e.optString("details","");if(!details.isEmpty())out.append("\n📝 التفاصيل: ").append(details);
         }
         return out.toString();
     }
