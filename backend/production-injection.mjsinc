@@ -171,6 +171,13 @@ const __wethaqResponseLayer=(req,res,next)=>{
       if(req.path==='/api/admin/role'&&payload?.role){
         const role=String(payload.role);
         payload={...payload,capabilities:ROLE_CAPABILITIES[role]||{}};
+      }else if(req.path==='/api/admin/structure'&&payload?.roles){
+        payload={...payload,roles:payload.roles.map(item=>{
+          const policy=ADMIN_POLICY[item.role]||{};
+          const plan=db.prepare('SELECT price_syp,enabled FROM shamcash_subscription_plans WHERE role=?').get(item.role);
+          const priceSyp=Number(plan?.price_syp||0);
+          return {...item,permissions:Array.isArray(policy.permissions)?policy.permissions:[],priceSyp,subscriptionEnabled:Boolean(plan&&Number(plan.enabled)===1&&priceSyp>0)};
+        })};
       }else if(req.path==='/api/admin/login-history'&&payload?.entries){
         const sorted=[...payload.entries].sort((a,b)=>String(a.created_at||'').localeCompare(String(b.created_at||'')));
         const seen=new Set();payload={...payload,entries:sorted.filter(e=>{const k=e.wethaq_id||e.name||'';if(seen.has(k))return false;seen.add(k);return true;})};

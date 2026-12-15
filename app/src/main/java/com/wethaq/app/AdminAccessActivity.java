@@ -36,7 +36,7 @@ public final class AdminAccessActivity extends Activity {
     private TextView tv(String s,float z,int c){TextView t=new TextView(this);t.setText(s);t.setTextSize(z);t.setTextColor(c);t.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);t.setPadding(dp(12),dp(10),dp(12),dp(10));return t;}
     private EditText field(String hint){EditText e=new EditText(this);e.setHint(hint);e.setHintTextColor(Color.LTGRAY);e.setTextColor(Color.WHITE);e.setTextSize(17);e.setSingleLine(true);e.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);e.setPadding(dp(14),0,dp(14),0);e.setBackgroundResource(R.drawable.bg_wethaq_field);e.setMinHeight(dp(62));return e;}
     private Button btn(String s){Button b=new Button(this);b.setText(s);b.setTextColor(Color.WHITE);b.setTextSize(17);b.setAllCaps(false);b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);b.setStateListAnimator(null);b.setBackgroundResource(R.drawable.bg_wethaq_button);b.setMinHeight(dp(62));return b;}
-    private LinearLayout card(String title){LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(14),dp(12),dp(14),dp(14));GradientDrawable d=new GradientDrawable();d.setColor(Color.rgb(22,22,25));d.setCornerRadius(dp(18));d.setStroke(dp(2),gold());box.setBackground(d);TextView h=tv(title,20,gold());h.setTypeface(Typeface.DEFAULT,Typeface.BOLD);h.setGravity(Gravity.CENTER);box.addView(h,new LinearLayout.LayoutParams(-1,dp(52)));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(14);box.setLayoutParams(p);return box;}
+    private LinearLayout card(String title){LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(14),dp(12),dp(14),dp(14));GradientDrawable d=new GradientDrawable();d.setColor(Color.rgb(12,30,43));d.setCornerRadius(dp(18));d.setStroke(dp(1),Color.rgb(67,111,121));box.setBackground(d);TextView h=tv(title,20,gold());h.setTypeface(Typeface.DEFAULT,Typeface.BOLD);h.setGravity(Gravity.CENTER);box.addView(h,new LinearLayout.LayoutParams(-1,dp(52)));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(14);box.setLayoutParams(p);return box;}
     private void base(String title){root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(14),dp(14),dp(14),dp(14));root.setBackgroundResource(R.drawable.bg_wethaq);TextView h=tv(title,22,gold());h.setGravity(Gravity.CENTER);h.setTypeface(Typeface.DEFAULT,Typeface.BOLD);root.addView(h,new LinearLayout.LayoutParams(-1,dp(68)));ScrollView sc=new ScrollView(this);content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);sc.addView(content);root.addView(sc,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);}
 
     @Override public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("wethaq",MODE_PRIVATE);startMessageService();adminToken=prefs.getString("admin_token","");if(isOwner()){founderSession();}else if(!adminToken.isEmpty()){loadRole();}else{showAdminLogin();}}
@@ -180,7 +180,11 @@ public final class AdminAccessActivity extends Activity {
             long id=item.optLong("id",0);if(id<1)continue;
             String details=historyRecordText(item,path);
             String heading=path.contains("login-history")?"👤 سجل دخول":path.contains("position-history")?"🏛 سجل منصب":"🧾 سجل تدقيق";
-            LinearLayout row=card(heading+" · #"+id);TextView text=tv(details,15,Color.WHITE);row.addView(text,new LinearLayout.LayoutParams(-1,-2));list.addView(row);
+            LinearLayout row=card(heading+" · #"+id);
+            TextView text=tv(details,15,Color.WHITE);row.addView(text,new LinearLayout.LayoutParams(-1,-2));
+            Button delete=btn("🗑 حذف هذا السجل");row.addView(delete);
+            delete.setOnClickListener(v->confirmDeleteHistoryRecord(path,title,id,details));
+            list.addView(row);
             row.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("تفاصيل السجل").setMessage(details).setPositiveButton("إغلاق",null).show());
             row.setOnLongClickListener(v->{v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);confirmDeleteHistoryRecord(path,title,id,details);return true;});
         }
@@ -215,7 +219,13 @@ public final class AdminAccessActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("تأكيد حذف السجل")
             .setMessage("سيُحذف هذا السجل نهائيًا، وستُسجل عملية الحذف نفسها في سجل تدقيق جديد.\n\n"+details+"\n\nهل تريد المتابعة؟")
             .setPositiveButton("حذف السجل",(d,w)->requestStatus("DELETE",endpoint,null,adminToken,(code,body)->{
-                if(code>=200&&code<300){toast("تم حذف السجل ✓");history(path,title);}else toast("تعذر حذف السجل: "+error(body));
+                if(code>=200&&code<300){toast("تم حذف السجل ✓");history(path,title);}
+                else{
+                    String reason=error(body);
+                    if(code==404&&(body==null||body.contains("Cannot DELETE")||reason.contains("Cannot DELETE"))){
+                        toast("مسار حذف السجلات غير متاح على الخادم المنشور بعد. يلزم نشر تحديث الخادم أولًا.");
+                    }else toast("تعذر حذف السجل (رمز "+code+"): "+reason);
+                }
             })).setNegativeButton("إلغاء",null).show();
     }
     private void showComplaintsInbox(String title,String raw){
@@ -368,6 +378,19 @@ public final class AdminAccessActivity extends Activity {
     private interface SCB{void done(int code,String body);}
     private void request(String method,String path,String body,String token,CB cb){new Thread(()->{try{HttpURLConnection c=(HttpURLConnection)new URL(API+path).openConnection();c.setRequestMethod(method);c.setConnectTimeout(12000);c.setReadTimeout(20000);c.setUseCaches(false);c.setRequestProperty("Accept","application/json");if(token!=null&&!token.isEmpty())c.setRequestProperty("Authorization","Bearer "+token);if(body!=null){c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json; charset=UTF-8");try(OutputStream o=c.getOutputStream()){o.write(body.getBytes(StandardCharsets.UTF_8));}}int code=c.getResponseCode();InputStream in=code<400?c.getInputStream():c.getErrorStream();ByteArrayOutputStream out=new ByteArrayOutputStream();if(in!=null){byte[] b= new byte[4096];int n;while((n=in.read(b))!=-1)out.write(b,0,n);in.close();}String s=new String(out.toByteArray(),StandardCharsets.UTF_8);runOnUiThread(()->{if(code>=200&&code<300)cb.ok(s);else toast("فشل: "+error(s));});}catch(Exception e){runOnUiThread(()->toast("تعذر الاتصال بالخادم"));}}).start();}
     private void requestStatus(String method,String path,String body,String token,SCB cb){new Thread(()->{try{HttpURLConnection c=(HttpURLConnection)new URL(API+path).openConnection();c.setRequestMethod(method);c.setConnectTimeout(12000);c.setReadTimeout(20000);c.setUseCaches(false);c.setRequestProperty("Accept","application/json");if(token!=null&&!token.isEmpty())c.setRequestProperty("Authorization","Bearer "+token);if(body!=null){c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json; charset=UTF-8");try(OutputStream o=c.getOutputStream()){o.write(body.getBytes(StandardCharsets.UTF_8));}}int code=c.getResponseCode();InputStream in=code<400?c.getInputStream():c.getErrorStream();ByteArrayOutputStream out=new ByteArrayOutputStream();if(in!=null){byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1)out.write(b,0,n);in.close();}String s=new String(out.toByteArray(),StandardCharsets.UTF_8);runOnUiThread(()->cb.done(code,s));}catch(Exception e){runOnUiThread(()->toast("تعذر الاتصال بالخادم"));}}).start();}
-    private String error(String s){try{return new JSONObject(s).optString("error",s);}catch(Exception e){return "الطلب مرفوض";}}
+    private String error(String s){
+        try{
+            String code=new JSONObject(s).optString("error",s);
+            switch(code){
+                case "record_not_found":return "السجل غير موجود أو حُذف مسبقًا";
+                case "founder_only":return "الحذف متاح للمؤسس فقط";
+                case "admin_role_inactive":return "صلاحية المنصب غير نشطة";
+                case "admin_session_revoked":return "انتهت صلاحية جلسة الإدارة؛ أعد تسجيل الدخول";
+                case "admin_unauthorized":return "سجّل الدخول إلى لوحة المؤسس مجددًا";
+                case "invalid_record_id":return "معرّف السجل غير صحيح";
+                default:return code;
+            }
+        }catch(Exception e){return s==null||s.isEmpty()?"الطلب مرفوض":s.length()>180?s.substring(0,180):s;}
+    }
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
 }

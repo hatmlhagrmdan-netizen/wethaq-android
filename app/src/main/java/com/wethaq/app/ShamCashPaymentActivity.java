@@ -26,7 +26,7 @@ import java.util.ArrayList;
 public final class ShamCashPaymentActivity extends Activity {
     private static final String API=WethaqConfig.API;
     private SharedPreferences prefs;
-    private String token="",selectedRole="",walletAddress="";
+    private String token="",selectedRole="",walletAddress="",requestedRole="";
     private long orderId=0;
     private LinearLayout body,invoiceCard;
     private Spinner roleSpinner;
@@ -57,7 +57,7 @@ public final class ShamCashPaymentActivity extends Activity {
         TextView h=text(title,18,Color.rgb(238,199,91));h.setTypeface(Typeface.DEFAULT,Typeface.BOLD);box.addView(h);return box;
     }
     @Override public void onCreate(Bundle state){
-        super.onCreate(state);prefs=getSharedPreferences("wethaq",MODE_PRIVATE);token=prefs.getString("token","");
+        super.onCreate(state);prefs=getSharedPreferences("wethaq",MODE_PRIVATE);token=prefs.getString("token","");requestedRole=getIntent().getStringExtra("subscription_role");if(requestedRole==null)requestedRole="";
         if(token.length()<10){finish();return;}
         build();loadPlans();
     }
@@ -67,6 +67,9 @@ public final class ShamCashPaymentActivity extends Activity {
         ScrollView scroll=new ScrollView(this);body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         Button back=button("رجوع");root.addView(back);back.setOnClickListener(v->finish());setContentView(root);
         statusView=text("جارٍ تحميل باقات الاشتراك…",15,Color.LTGRAY);body.addView(statusView);
+        LinearLayout steps=card("آلية الدفع والاشتراك");
+        steps.addView(text("١. اختر المنصب المطلوب وأنشئ فاتورة مخصصة.\n٢. حوّل المبلغ إلى عنوان الاستقبال في الفاتورة، وانسخ ملاحظة التحويل دون تغيير.\n٣. أدخل رقم عملية شام كاش وأرسله للمراجعة.\n٤. يراجع المؤسس التحويل يدويًا، ولا يتفعّل المنصب قبل اعتماده.\nمدة الفاتورة 30 دقيقة، ومدة الاشتراك سنة بعد الاعتماد.",14,Color.WHITE));
+        body.addView(steps);
     }
     private void restoreSavedOrder(String message){
         long saved=prefs.getLong(activeOrderKey(),0);
@@ -78,31 +81,68 @@ public final class ShamCashPaymentActivity extends Activity {
     }
     private void loadPlans(){
         request("GET","/api/payments/shamcash/plans",null,(code,raw)->{
-            if(code<200||code>=300){restoreSavedOrder("خدمة الاشتراكات غير مهيأة حاليًا: "+error(raw));return;}
+            if(code<200||code>=300){
+                String reason=error(raw);
+                String message="تعذر تحميل باقات الاشتراك. قد لا يكون عنوان استقبال شام كاش مهيأً على الخادم، أو أن تحديث الخادم لم يُنشر بعد. لا تحوّل أي مبلغ قبل ظهور فاتورة صالحة.";
+                if(!reason.isEmpty())message+="\nتفاصيل الخادم: "+reason;
+                restoreSavedOrder(message);
+                return;
+            }
             try{
                 JSONObject root=new JSONObject(raw);walletAddress=root.optString("walletAddress","");
                 JSONArray plans=root.optJSONArray("plans");roleKeys.clear();
-                LinearLayout choose=card("اختر المنصب المطلوب");
-                roleSpinner=new Spinner(this);ArrayList<String> labels=new ArrayList<>();
+                JSONObject requested=null;
+                ArrayList<JSONObject> available=new ArrayList<>();
                 if(plans!=null)for(int i=0;i<plans.length();i++){
                     JSONObject p=plans.optJSONObject(i);if(p==null)continue;
-                    String role=p.optString("role","");roleKeys.add(role);
-                    labels.add(p.optString("label",role)+" — "+p.optLong("priceSyp",0)+" ل.س سنويًا");
+                    available.add(p);
+                    if(requestedRole.equals(p.optString("role","")))requested=p;
                 }
-                if(labels.isEmpty()){restoreSavedOrder("لا توجد اشتراكات مفعّلة حاليًا. راجع المؤسس.");return;}
-                ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,labels);
-                adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);roleSpinner.setAdapter(adapter);
-                choose.addView(roleSpinner);priceView=text(labels.get(0),15,Color.WHITE);choose.addView(priceView);
-                roleSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
-                    public void onItemSelected(android.widget.AdapterView<?> parent,android.view.View v,int position,long id){selectedRole=roleKeys.get(position);priceView.setText(labels.get(position));}
-                    public void onNothingSelected(android.widget.AdapterView<?> parent){selectedRole="";}
-                });
-                Button create=button("إنشاء فاتورة تحويل");choose.addView(create);body.addView(choose);
-                create.setOnClickListener(v->{if(selectedRole.isEmpty()){toast("اختر المنصب أولًا");return;}createOrder();});
-                statusView.setText("اختر المنصب لإنشاء فاتورة. لا يتم تفعيل الاشتراك قبل مراجعة التحويل واعتماده من المؤسس.");
+                if(!requestedRole.isEmpty()){
+                    if(requested==null){
+                        statusView.setText("المنصب الذي اخترته غير متاح للاشتراك حاليًا. يرجى مراجعة المؤسس لتفعيل الخطة وتحديد رسمها.");
+                        statusView.setTextColor(Color.rgb(255,190,130));
+                        if(available.isEmpty())body.addView(text("لا توجد خطط مدفوعة مفعّلة حاليًا.",15,Color.LTGRAY));
+                        long saved=prefs.getLong(activeOrderKey(),0);if(saved>0){orderId=saved;loadExistingOrder();}
+                        return;
+                    }
+                    selectedRole=requested.optString("role","");
+                    LinearLayout choose=card("المنصب المختار");
+                    choose.addView(text(requested.optString("label",selectedRole),19,Color.rgb(255,230,157)));
+                    choose.addView(text("رسوم الاشتراك السنوي: "+requested.optLong("priceSyp",0)+" ليرة سورية",17,Color.WHITE));
+                    Button create=button("إنشاء فاتورة لهذا المنصب");choose.addView(create);body.addView(choose);
+                    create.setOnClickListener(v->{if(selectedRole.isEmpty()){toast("اختر المنصب أولًا");return;}createOrder();});
+                    statusView.setText("راجع الرسوم وآلية الدفع أعلاه، ثم أنشئ الفاتورة عند الاستعداد.");
+                }else{
+                    LinearLayout choose=card("اختر المنصب المطلوب");
+                    roleSpinner=new Spinner(this);ArrayList<String> labels=new ArrayList<>();
+                    for(JSONObject p:available){
+                        String role=p.optString("role","");roleKeys.add(role);
+                        labels.add(p.optString("label",role)+" — "+p.optLong("priceSyp",0)+" ل.س سنويًا");
+                    }
+                    if(labels.isEmpty()){
+                        restoreSavedOrder("لا توجد خطط مدفوعة مفعّلة حاليًا. يحدد المؤسس الرسوم ويفتح الاشتراك من لوحة التحكم.");
+                        return;
+                    }
+                    ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,labels);
+                    adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);roleSpinner.setAdapter(adapter);
+                    choose.addView(roleSpinner);priceView=text(labels.get(0),15,Color.WHITE);choose.addView(priceView);
+                    roleSpinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
+                        public void onItemSelected(android.widget.AdapterView<?> parent,android.view.View v,int position,long id){
+                            selectedRole=roleKeys.get(position);priceView.setText(labels.get(position));
+                        }
+                        public void onNothingSelected(android.widget.AdapterView<?> parent){selectedRole="";}
+                    });
+                    Button create=button("إنشاء فاتورة تحويل");choose.addView(create);body.addView(choose);
+                    create.setOnClickListener(v->{if(selectedRole.isEmpty()){toast("اختر المنصب أولًا");return;}createOrder();});
+                    statusView.setText("اختر المنصب لإنشاء فاتورة. لا يتم تفعيل الاشتراك قبل مراجعة التحويل واعتماده من المؤسس.");
+                }
                 long saved=prefs.getLong(activeOrderKey(),0);
                 if(saved>0){orderId=saved;loadExistingOrder();}
-            }catch(Exception e){statusView.setText("تعذر قراءة باقات الاشتراك.");}
+            }catch(Exception e){
+                statusView.setText("تعذر قراءة باقات الاشتراك. لم يتم إنشاء أي فاتورة.");
+                statusView.setTextColor(Color.rgb(255,190,130));
+            }
         });
     }
     private void createOrder(){

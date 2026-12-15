@@ -382,6 +382,9 @@ assert(unauthorizedAdminRole.response.status === 403, 'normal user accessed admi
 
 const memberStructure = await request('/api/admin/structure', { headers: { authorization: `Bearer ${assigneeAdminLogin.body.token}` } });
 assert(memberStructure.response.ok && Array.isArray(memberStructure.body.roles), 'public structure stopped working for admin member');
+const publicAdminMemberRole=memberStructure.body.roles.find(r=>r.role==='admin_member');
+assert(publicAdminMemberRole&&Array.isArray(publicAdminMemberRole.permissions)&&publicAdminMemberRole.permissions.includes('الحظر المؤقت للمستخدمين'),'public structure omitted role permissions');
+assert(Number.isSafeInteger(publicAdminMemberRole.priceSyp)&&typeof publicAdminMemberRole.subscriptionEnabled==='boolean','public structure omitted current subscription pricing metadata');
 const memberAudit = await request('/api/admin/audit-log', { headers: { authorization: `Bearer ${assigneeAdminLogin.body.token}` } });
 assert(memberAudit.response.status === 403, 'admin_member received protected audit access');
 const memberComplaintInbox=await request('/api/admin/complaints',{headers:{authorization:`Bearer ${assigneeAdminLogin.body.token}`}});
