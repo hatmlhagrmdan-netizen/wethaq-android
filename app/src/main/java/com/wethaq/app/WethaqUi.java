@@ -9,15 +9,20 @@ import android.animation.ObjectAnimator;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.LruCache;
 import android.view.*;
 import android.widget.*;
 import org.json.*;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public final class WethaqUi{
-    private static final int GOLD=Color.rgb(229,193,71),GOLD_SOFT=Color.rgb(246,222,132),DARK=Color.rgb(10,29,43),PRESSED=Color.rgb(18,50,71),MUTED=Color.rgb(165,178,188);
+    private static final int GOLD=Color.rgb(238,199,91),GOLD_SOFT=Color.rgb(255,230,157),DARK=Color.rgb(5,18,30),PRESSED=Color.rgb(18,65,79),MUTED=Color.rgb(169,190,202),TEAL=Color.rgb(78,211,190);
+    private static final ExecutorService AVATAR_EXECUTOR=Executors.newFixedThreadPool(3);
+    private static final LruCache<String,Bitmap> AVATAR_CACHE=new LruCache<String,Bitmap>(4096){@Override protected int sizeOf(String key,Bitmap value){return Math.max(1,value.getByteCount()/1024);}};
     private static final String API=WethaqConfig.API;
     private WethaqUi(){}
 
@@ -25,7 +30,9 @@ public final class WethaqUi{
         Window w=a.getWindow();
         w.setStatusBarColor(Color.rgb(3,10,16));
         w.setNavigationBarColor(Color.rgb(2,7,12));
-        w.getDecorView().setSystemUiVisibility(w.getDecorView().getSystemUiVisibility() & ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR & ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        int systemUiFlags=w.getDecorView().getSystemUiVisibility() & ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        if(Build.VERSION.SDK_INT>=26)systemUiFlags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        w.getDecorView().setSystemUiVisibility(systemUiFlags);
         View r=a.findViewById(android.R.id.content);
         if(r instanceof ViewGroup){
             r.setBackgroundResource(R.drawable.bg_wethaq);
@@ -61,13 +68,6 @@ public final class WethaqUi{
         b.setElevation(dp(b,6));
         b.setTranslationZ(dp(b,1));
         if(b.getContentDescription()==null||b.getContentDescription().length()==0)b.setContentDescription(b.getText());
-        b.setOnTouchListener((v,e)->{
-            if(e.getAction()==MotionEvent.ACTION_DOWN)
-                v.animate().scaleX(.985f).scaleY(.97f).translationZ(0).setDuration(70).start();
-            else if(e.getAction()==MotionEvent.ACTION_UP||e.getAction()==MotionEvent.ACTION_CANCEL)
-                v.animate().scaleX(1f).scaleY(1f).translationZ(dp(v,1)).setDuration(110).start();
-            return false;
-        });
     }
 
     private static void styleField(EditText e){
@@ -158,7 +158,7 @@ public final class WethaqUi{
         portrait.setScaleType(ImageView.ScaleType.CENTER_CROP);
         portrait.setBackground(ovalBorder(portrait));
         portrait.setClipToOutline(true);
-        if(Build.VERSION.SDK_INT>=21)portrait.setOutlineProvider(new ViewOutlineProvider(){
+        portrait.setOutlineProvider(new ViewOutlineProvider(){
             @Override public void getOutline(View v,Outline o){o.setOval(0,0,v.getWidth(),v.getHeight());}
         });
         FrameLayout.LayoutParams pp=new FrameLayout.LayoutParams(dp(shell,76),dp(shell,76),Gravity.END|Gravity.TOP);
@@ -188,7 +188,7 @@ public final class WethaqUi{
         shell.addView(text,tp);
 
         TextView live=new TextView(a);
-        live.setText("● LIVE • هوية وَثاق");
+        live.setText("● وَثاق • اتصال حي");
         live.setTextColor(GOLD_SOFT);
         live.setTextSize(11);
         live.setGravity(Gravity.CENTER);
@@ -274,14 +274,18 @@ public final class WethaqUi{
 
     private static final class ViewShade extends View{
         private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int[] gradientColors={Color.argb(45,0,0,0),Color.argb(105,0,0,0),Color.argb(220,2,9,15)};
+        private final float[] gradientStops={0f,.48f,1f};
+        private LinearGradient gradient;
         ViewShade(Context c){super(c);}
+        @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){
+            super.onSizeChanged(w,h,oldW,oldH);
+            gradient=h>0?new LinearGradient(0,0,0,h,gradientColors,gradientStops,Shader.TileMode.CLAMP):null;
+            p.setShader(gradient);
+        }
         @Override protected void onDraw(Canvas c){
             super.onDraw(c);
-            LinearGradient g=new LinearGradient(0,0,0,getHeight(),
-                    new int[]{Color.argb(45,0,0,0),Color.argb(105,0,0,0),Color.argb(220,2,9,15)},
-                    new float[]{0f,.48f,1f},Shader.TileMode.CLAMP);
-            p.setShader(g);
-            c.drawRect(0,0,getWidth(),getHeight(),p);
+            if(gradient!=null)c.drawRect(0,0,getWidth(),getHeight(),p);
             p.setShader(null);
             p.setColor(Color.argb(85,229,193,71));
             c.drawCircle(getWidth()*0.16f,getHeight()*0.16f,getWidth()*0.13f,p);
@@ -292,29 +296,36 @@ public final class WethaqUi{
         loadAvatarDrawable(id,token,d->view.post(()->view.setImageDrawable(d)));
     }
 
+    public static void invalidateAvatar(String id){if(id!=null&&!id.trim().isEmpty())AVATAR_CACHE.remove(id);}
+
     private interface DrawableConsumer{void accept(Drawable d);}
 
     private static void loadAvatarDrawable(String id,String token,DrawableConsumer consumer){
         if(id==null||!id.matches("[A-Za-z0-9_]{3,120}")||token==null||token.isEmpty())return;
-        new Thread(()->{
+        Bitmap cached=AVATAR_CACHE.get(id);
+        if(cached!=null){consumer.accept(new CircularBitmapDrawable(cached));return;}
+        AVATAR_EXECUTOR.execute(()->{
+            HttpURLConnection c=null;
             try{
-                HttpURLConnection c=(HttpURLConnection)new URL(API+"/api/users/"+URLEncoder.encode(id,"UTF-8")+"/avatar").openConnection();
+                c=(HttpURLConnection)new URL(API+"/api/users/"+URLEncoder.encode(id,"UTF-8")+"/avatar").openConnection();
                 c.setRequestProperty("Authorization","Bearer "+token);
-                c.setConnectTimeout(5000);
-                c.setReadTimeout(7000);
-                if(c.getResponseCode()!=200){c.disconnect();return;}
-                InputStream in=c.getInputStream();
+                c.setConnectTimeout(3500);
+                c.setReadTimeout(5000);
+                c.setUseCaches(true);
+                if(c.getResponseCode()!=200)return;
                 ByteArrayOutputStream out=new ByteArrayOutputStream();
-                byte[] z=new byte[4096];int n;
-                while((n=in.read(z))!=-1)out.write(z,0,n);
-                in.close();c.disconnect();
+                try(InputStream in=c.getInputStream()){
+                    byte[] z=new byte[4096];int n;
+                    while((n=in.read(z))!=-1)out.write(z,0,n);
+                }
                 String data=new JSONObject(new String(out.toByteArray(),StandardCharsets.UTF_8)).optString("imageBase64","");
                 if(data.isEmpty())return;
                 byte[] raw=android.util.Base64.decode(data,android.util.Base64.DEFAULT);
                 Bitmap bm=BitmapFactory.decodeByteArray(raw,0,raw.length);
-                if(bm!=null)consumer.accept(new CircularBitmapDrawable(bm));
-            }catch(Exception ignored){}
-        }).start();
+                if(bm!=null){AVATAR_CACHE.put(id,bm);consumer.accept(new CircularBitmapDrawable(bm));}
+            }catch(Exception ignored){
+            }finally{if(c!=null)c.disconnect();}
+        });
     }
 
     public static String contactIdForName(android.content.Context c,String name){

@@ -1,17 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_focused="true">
-        <shape>
-            <gradient android:angle="90" android:startColor="#15384D" android:endColor="#0A1A26"/>
-            <corners android:radius="16dp"/>
-            <stroke android:width="2dp" android:color="#E5C147"/>
-        </shape>
+        <shape><gradient android:angle="90" android:startColor="#164458" android:endColor="#0A1B2A"/><corners android:radius="18dp"/><stroke android:width="2dp" android:color="#4ED3BE"/></shape>
     </item>
     <item>
-        <shape>
-            <gradient android:angle="90" android:startColor="#102A3B" android:endColor="#081722"/>
-            <corners android:radius="16dp"/>
-            <stroke android:width="1dp" android:color="#3E5B6C"/>
-        </shape>
+        <shape><gradient android:angle="90" android:startColor="#112F42" android:endColor="#081824"/><corners android:radius="18dp"/><stroke android:width="1dp" android:color="#456779"/></shape>
     </item>
 </selector>

@@ -34,6 +34,13 @@ BEGIN
   INSERT INTO user_action_notifications(target_user_id,action_type,title,body)
   VALUES(NEW.user_id,'role_removed','إزالة منصب إداري','تم إنهاء منصبك الإداري في تطبيق وَثاق.');
 END;
+CREATE TRIGGER IF NOT EXISTS trg_wethaq_action_role_reactivate
+AFTER UPDATE OF active ON admin_roles
+WHEN OLD.active=0 AND NEW.active=1 AND NEW.role <> 'founder'
+BEGIN
+  INSERT INTO user_action_notifications(target_user_id,actor_user_id,action_type,title,body)
+  VALUES(NEW.user_id,NEW.appointed_by,'role_assigned','إعادة تفعيل منصب إداري','تم إعادة تفعيل منصبك الإداري. المنصب: ' || NEW.role || '.');
+END;
 CREATE TRIGGER IF NOT EXISTS trg_wethaq_action_ban
 AFTER INSERT ON bans
 BEGIN
@@ -45,6 +52,12 @@ AFTER DELETE ON bans
 BEGIN
   INSERT INTO user_action_notifications(target_user_id,action_type,title,body)
   VALUES(OLD.user_id,'ban_removed','إزالة الحظر','تمت إزالة الحظر عن هويتك في تطبيق وَثاق.');
+END;
+CREATE TRIGGER IF NOT EXISTS trg_wethaq_action_ban_update
+AFTER UPDATE OF ban_type,expires_at,reason,created_by ON bans
+BEGIN
+  INSERT INTO user_action_notifications(target_user_id,actor_user_id,action_type,title,body)
+  VALUES(NEW.user_id,NEW.created_by,'user_ban_updated','تحديث الحظر','تم تحديث إجراء الحظر بحق هويتك. السبب: ' || COALESCE(NULLIF(NEW.reason,''),'غير محدد') || '.');
 END;
 CREATE TRIGGER IF NOT EXISTS trg_wethaq_action_admin_message
 AFTER INSERT ON messages
@@ -62,6 +75,22 @@ BEGIN
 END;
 `);
 
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS shamcash_subscription_plans(role TEXT PRIMARY KEY,price_syp INTEGER NOT NULL DEFAULT 0,enabled INTEGER NOT NULL DEFAULT 0,updated_at TEXT,updated_by INTEGER);
+CREATE TABLE IF NOT EXISTS shamcash_payment_orders(
+ id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER NOT NULL,role TEXT NOT NULL,amount_syp INTEGER NOT NULL,
+ payment_note TEXT NOT NULL UNIQUE,status TEXT NOT NULL DEFAULT 'awaiting_transfer',
+ transaction_id TEXT UNIQUE,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,expires_at TEXT NOT NULL,
+ submitted_at TEXT,reviewed_at TEXT,reviewed_by INTEGER,rejection_reason TEXT,claim_code TEXT,claim_code_claimed_at TEXT,
+ FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
+ FOREIGN KEY(reviewed_by) REFERENCES users(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_shamcash_orders_status ON shamcash_payment_orders(status,id);
+CREATE INDEX IF NOT EXISTS idx_shamcash_orders_user ON shamcash_payment_orders(user_id,id);
+`);
+for(const role of Object.keys(ADMIN_POLICY).filter(role=>role!=='founder'))db.prepare('INSERT OR IGNORE INTO shamcash_subscription_plans(role,price_syp,enabled) VALUES(?,0,0)').run(role);
+
 app.get('/api/me/actions',auth,(req,res)=>{
   const limit=Math.min(100,Math.max(1,Number(req.query.limit||50)));
   const pending=String(req.query?.pending||'')==='1';
@@ -73,7 +102,25 @@ app.get('/api/me/actions',auth,(req,res)=>{
   const unread=db.prepare('SELECT COUNT(*) n FROM user_action_notifications WHERE target_user_id=? AND read_at IS NULL').get(Number(req.user.sub)).n;
   res.json({unreadCount:Number(unread||0),actions:rows});
 });
-app.post('/api/me/actions/delivered',auth,(req,res)=>{const ids=Array.isArray(req.body?.ids)?req.body.ids.map(Number).filter(Number.isInteger).slice(0,100):[];if(ids.length){const marks=ids.map(()=>'?').join(',');db.prepare(`UPDATE user_action_notifications SET delivered_at=COALESCE(delivered_at,?) WHERE target_user_id=? AND id IN (${marks})`).run(now(),Number(req.user.sub),...ids)}res.json({ok:true,count:ids.length})});
+function authForActionDelivery(req,res,next){
+  const header=req.headers.authorization||'',token=header.startsWith('Bearer ')?header.slice(7):'';
+  if(!token)return res.status(401).json({error:'unauthorized'});
+  try{
+    const decoded=jwt.verify(token,JWT_SECRET);
+    const userId=Number(decoded.sub);
+    if(!Number.isSafeInteger(userId)||userId<1||!db.prepare('SELECT id FROM users WHERE id=?').get(userId))return res.status(401).json({error:'invalid_token'});
+    req.user=decoded;next();
+  }catch{return res.status(401).json({error:'invalid_token'});}
+}
+app.post('/api/me/actions/delivered',authForActionDelivery,(req,res)=>{
+  const ids=Array.isArray(req.body?.ids)?req.body.ids.map(Number).filter(Number.isSafeInteger).filter(id=>id>0).slice(0,100):[];
+  let updated=0;
+  if(ids.length){
+    const marks=ids.map(()=>'?').join(',');
+    updated=db.prepare(`UPDATE user_action_notifications SET delivered_at=COALESCE(delivered_at,?) WHERE target_user_id=? AND id IN (${marks})`).run(now(),Number(req.user.sub),...ids).changes;
+  }
+  res.json({ok:true,count:Number(updated||0)});
+});
 app.post('/api/me/actions/read',auth,(req,res)=>{
   if(req.body?.all===true){db.prepare('UPDATE user_action_notifications SET read_at=? WHERE target_user_id=? AND read_at IS NULL').run(now(),Number(req.user.sub));}
   else if(Array.isArray(req.body?.ids)&&req.body.ids.length){
@@ -114,27 +161,8 @@ app.get('/api/contacts',auth,(req,res)=>{
 });
 
 // تأمين مسار إزالة الحظر القديم: القرار النهائي للخادم حسب سلّم الصلاحيات.
-const __wethaqFixMiddleware=(req,res,next)=>{
-  if(req.path!=='/api/admin/unban')return next();
-  return adminAuth(req,res,()=>{
-    const targetId=String(req.body?.wethaqId||'').trim();
-    const target=db.prepare('SELECT id,wethaq_id FROM users WHERE wethaq_id=?').get(targetId);
-    if(!target)return res.status(404).json({error:'user_not_found'});
-    if(target.wethaq_id===OWNER_WETHAQ_ID)return res.status(403).json({error:'founder_protected'});
-    const tr=activeAdminRole(target.id),targetRole=tr?.role||'user';
-    if(!canManageTarget(req.adminRow.role,targetRole))return res.status(403).json({error:'unban_scope_denied'});
-    const removed=db.prepare('DELETE FROM bans WHERE user_id=?').run(target.id).changes;
-    audit(req.adminRow.user_id,target.id,'unban',req.adminRow.role,JSON.stringify({removed}));
-    return res.json({ok:true,removed});
-  });
-};
-app.use(__wethaqFixMiddleware);
+// مرجع موجّه Express لترتيب طبقة معالجة الردود بعد تسجيل المسارات.
 const __wethaqRouter=app.router||app._router;
-if(__wethaqRouter?.stack){
-  const __idx=__wethaqRouter.stack.findIndex(x=>x.handle===__wethaqFixMiddleware);
-  if(__idx>0)__wethaqRouter.stack.unshift(__wethaqRouter.stack.splice(__idx,1)[0]);
-}
-
 // توحيد الصلاحيات والسجلات من نقطة واحدة للخادم.
 const __wethaqResponseLayer=(req,res,next)=>{
   const originalJson=res.json.bind(res);
@@ -142,17 +170,14 @@ const __wethaqResponseLayer=(req,res,next)=>{
     try{
       if(req.path==='/api/admin/role'&&payload?.role){
         const role=String(payload.role);
-        payload={...payload,capabilities:{
-          manageUsers:['founder','executive','deputy1','deputy2','deputy3','supervisor','admin_member'].includes(role),
-          banPermanent:['founder','executive','deputy1','deputy2','deputy3','supervisor'].includes(role),
-          banTemporary:['founder','executive','deputy1','deputy2','deputy3','supervisor','admin_member'].includes(role),
-          unban:['founder','executive','deputy1','deputy2','deputy3','supervisor'].includes(role),
-          warn:['founder','executive','deputy1','deputy2','deputy3','supervisor','admin_member','premium'].includes(role),
-          assign:['founder','executive','deputy1','deputy2','deputy3','supervisor'].filter(r=>r===role).length>0,
-          removeRole:['founder','executive','deputy1','deputy2','deputy3'].includes(role),
-          viewStructure:['founder','executive','deputy1','deputy2','deputy3','supervisor'].includes(role),
-          viewAudit:role==='founder'
-        }};
+        payload={...payload,capabilities:ROLE_CAPABILITIES[role]||{}};
+      }else if(req.path==='/api/admin/structure'&&payload?.roles){
+        payload={...payload,roles:payload.roles.map(item=>{
+          const policy=ADMIN_POLICY[item.role]||{};
+          const plan=db.prepare('SELECT price_syp,enabled FROM shamcash_subscription_plans WHERE role=?').get(item.role);
+          const priceSyp=Number(plan?.price_syp||0);
+          return {...item,permissions:Array.isArray(policy.permissions)?policy.permissions:[],priceSyp,subscriptionEnabled:Boolean(plan&&Number(plan.enabled)===1&&priceSyp>0)};
+        })};
       }else if(req.path==='/api/admin/login-history'&&payload?.entries){
         const sorted=[...payload.entries].sort((a,b)=>String(a.created_at||'').localeCompare(String(b.created_at||'')));
         const seen=new Set();payload={...payload,entries:sorted.filter(e=>{const k=e.wethaq_id||e.name||'';if(seen.has(k))return false;seen.add(k);return true;})};
@@ -173,6 +198,101 @@ if(__wethaqRouter?.stack){
   if(__idx2>0)__wethaqRouter.stack.unshift(__wethaqRouter.stack.splice(__idx2,1)[0]);
 }
 
+
+const shamCashAddress=String(process.env.WETHAQ_SHAM_CASH_ADDRESS||'').trim();
+const shamCashAddressValid=/^[a-fA-F0-9]{32}$/.test(shamCashAddress);
+function shamCashPublicOrder(row){return{id:Number(row.id),role:row.role,amountSyp:Number(row.amount_syp),currency:'SYP',paymentNote:row.payment_note,status:row.status,createdAt:row.created_at,expiresAt:row.expires_at,submittedAt:row.submitted_at,transactionId:row.transaction_id||'',rejectionReason:row.rejection_reason||''};}
+app.get('/api/payments/shamcash/plans',auth,(req,res)=>{
+ if(!shamCashAddressValid)return res.status(503).json({error:'shamcash_receiver_not_configured'});
+ const plans=db.prepare('SELECT role,price_syp FROM shamcash_subscription_plans WHERE enabled=1 AND price_syp>0 ORDER BY role').all();
+ return res.json({walletAddress:shamCashAddress,currency:'SYP',plans:plans.map(p=>({role:p.role,label:ADMIN_POLICY[p.role]?.label||p.role,priceSyp:Number(p.price_syp)}))});
+});
+app.post('/api/payments/shamcash/orders',auth,(req,res)=>{
+ if(!shamCashAddressValid)return res.status(503).json({error:'shamcash_receiver_not_configured'});
+ if(!rateLimit(`shamcash-order:${req.user.sub}`,5,24*60*60*1000))return res.status(429).json({error:'too_many_payment_orders'});
+ db.prepare("UPDATE shamcash_payment_orders SET status='expired' WHERE user_id=? AND status='awaiting_transfer' AND expires_at<=?").run(Number(req.user.sub),now());
+ const role=String(req.body?.role||'').trim();
+ if(!ADMIN_POLICY[role]||role==='founder')return res.status(400).json({error:'invalid_subscription_role'});
+ const plan=db.prepare('SELECT price_syp,enabled FROM shamcash_subscription_plans WHERE role=?').get(role);
+ if(!plan||Number(plan.enabled)!==1||!Number.isSafeInteger(Number(plan.price_syp))||Number(plan.price_syp)<1)return res.status(409).json({error:'subscription_plan_unavailable'});
+ const existing=db.prepare('SELECT role,active,subscription_expires_at FROM admin_roles WHERE user_id=?').get(Number(req.user.sub));
+ const valid=existing&&Number(existing.active)===1&&(!existing.subscription_expires_at||new Date(existing.subscription_expires_at)>new Date());
+ if(valid&&existing.role!==role)return res.status(409).json({error:'another_active_role_exists',role:existing.role});
+ const pending=db.prepare("SELECT id FROM shamcash_payment_orders WHERE user_id=? AND status IN ('awaiting_transfer','submitted') ORDER BY id DESC LIMIT 1").get(Number(req.user.sub));
+ if(pending)return res.status(409).json({error:'payment_order_already_pending',orderId:Number(pending.id)});
+ const note='WTH'+crypto.randomBytes(6).toString('hex').toUpperCase();
+ const expires=new Date(Date.now()+30*60*1000).toISOString();
+ const saved=db.prepare("INSERT INTO shamcash_payment_orders(user_id,role,amount_syp,payment_note,status,expires_at) VALUES(?,?,?,?,'awaiting_transfer',?)").run(Number(req.user.sub),role,Number(plan.price_syp),note,expires);
+ audit(req.user.sub,req.user.sub,'shamcash_invoice_created',role,JSON.stringify({order_id:Number(saved.lastInsertRowid),amount_syp:Number(plan.price_syp)}));
+ const row=db.prepare('SELECT * FROM shamcash_payment_orders WHERE id=?').get(Number(saved.lastInsertRowid));
+ return res.status(201).json({...shamCashPublicOrder(row),walletAddress:shamCashAddress,instructions:'حوّل المبلغ إلى عنوان الاستقبال، واكتب ملاحظة الدفع كما هي. بعد التحويل أدخل رقم العملية؛ اعتماد الدفع يتم بعد مراجعة المؤسس للتحويل في شام كاش.'});
+});
+app.get('/api/payments/shamcash/orders/:id',auth,(req,res)=>{
+ const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:'invalid_order_id'});
+ const row=db.prepare('SELECT * FROM shamcash_payment_orders WHERE id=? AND user_id=?').get(id,Number(req.user.sub));
+ if(!row)return res.status(404).json({error:'payment_order_not_found'});
+ if(row.status==='awaiting_transfer'&&new Date(row.expires_at)<=new Date()){db.prepare("UPDATE shamcash_payment_orders SET status='expired' WHERE id=? AND status='awaiting_transfer'").run(id);row.status='expired';}
+ const claimCode=row.status==='paid'?row.claim_code:null;
+ return res.json({...shamCashPublicOrder(row),walletAddress:shamCashAddress,claimCode,claimCodeAvailable:Boolean(claimCode)});
+});
+app.post('/api/payments/shamcash/orders/:id/claim',auth,(req,res)=>{const id=Number(req.params.id);if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:'invalid_order_id'});const row=db.prepare('SELECT id,status,claim_code FROM shamcash_payment_orders WHERE id=? AND user_id=?').get(id,Number(req.user.sub));if(!row)return res.status(404).json({error:'payment_order_not_found'});if(row.status!=='paid')return res.status(409).json({error:'payment_not_approved'});if(!row.claim_code)return res.json({ok:true,claimed:true,alreadyClaimed:true});db.prepare('UPDATE shamcash_payment_orders SET claim_code=NULL,claim_code_claimed_at=? WHERE id=? AND user_id=? AND claim_code IS NOT NULL').run(now(),id,Number(req.user.sub));return res.json({ok:true,claimed:true});});
+app.post('/api/payments/shamcash/orders/:id/submit',auth,(req,res)=>{
+ const id=Number(req.params.id),transactionId=String(req.body?.transactionId||'').trim().toUpperCase();
+ if(!Number.isSafeInteger(id)||id<1||!/^[A-Za-z0-9_-]{5,64}$/.test(transactionId))return res.status(400).json({error:'invalid_transaction_id'});
+ const row=db.prepare('SELECT * FROM shamcash_payment_orders WHERE id=? AND user_id=?').get(id,Number(req.user.sub));
+ if(!row)return res.status(404).json({error:'payment_order_not_found'});
+ if(row.status!=='awaiting_transfer')return res.status(409).json({error:'payment_order_not_awaiting_transfer'});
+ if(new Date(row.expires_at)<=new Date()){db.prepare("UPDATE shamcash_payment_orders SET status='expired' WHERE id=?").run(id);return res.status(410).json({error:'payment_order_expired'});}
+ try{db.prepare("UPDATE shamcash_payment_orders SET transaction_id=?,status='submitted',submitted_at=? WHERE id=? AND user_id=? AND status='awaiting_transfer'").run(transactionId,now(),id,Number(req.user.sub));}
+ catch(e){if(String(e?.message||'').includes('UNIQUE'))return res.status(409).json({error:'transaction_id_already_used'});throw e;}
+ audit(req.user.sub,req.user.sub,'shamcash_payment_submitted',row.role,JSON.stringify({order_id:id,transaction_id:transactionId}));
+ return res.json({ok:true,status:'submitted',message:'وصل رقم العملية. سيُراجع المؤسس المبلغ والملاحظة ومعرّف العملية قبل تفعيل المنصب.'});
+});
+app.get('/api/admin/shamcash/plans',founderAdminAuth,(req,res)=>{
+ const plans=db.prepare('SELECT role,price_syp,enabled,updated_at FROM shamcash_subscription_plans ORDER BY role').all();
+ res.json({plans:plans.map(p=>({role:p.role,label:ADMIN_POLICY[p.role]?.label||p.role,priceSyp:Number(p.price_syp),enabled:Boolean(p.enabled),updatedAt:p.updated_at||null}))});
+});
+app.post('/api/admin/shamcash/plans',founderAdminAuth,(req,res)=>{
+ const plans=Array.isArray(req.body?.plans)?req.body.plans:[];
+ if(!plans.length||plans.length>20)return res.status(400).json({error:'invalid_subscription_plans'});
+ const tx=db.transaction(()=>{for(const item of plans){const role=String(item?.role||'').trim(),price=Number(item?.priceSyp);if(!ADMIN_POLICY[role]||role==='founder'||!Number.isSafeInteger(price)||price<0||price>1000000000000)throw new Error('invalid_subscription_plan');db.prepare('UPDATE shamcash_subscription_plans SET price_syp=?,enabled=?,updated_at=?,updated_by=? WHERE role=?').run(price,price>0?1:0,now(),Number(req.adminRow.user_id),role);}});
+ try{tx();}catch{return res.status(400).json({error:'invalid_subscription_plans'});}
+ audit(req.adminRow.user_id,null,'shamcash_plans_updated','founder',JSON.stringify(plans.map(p=>({role:p.role,priceSyp:Number(p.priceSyp)}))));
+ return res.json({ok:true});
+});
+app.get('/api/admin/shamcash/orders',founderAdminAuth,(req,res)=>{
+ const rows=db.prepare(`SELECT p.*,u.name user_name,u.wethaq_id FROM shamcash_payment_orders p JOIN users u ON u.id=p.user_id WHERE p.status IN ('submitted','paid','rejected') ORDER BY CASE p.status WHEN 'submitted' THEN 0 ELSE 1 END,p.id DESC LIMIT 200`).all();
+ return res.json({orders:rows.map(r=>({...shamCashPublicOrder(r),userName:r.user_name,userWethaqId:r.wethaq_id}))});
+});
+app.post('/api/admin/shamcash/orders/:id/decision',founderAdminAuth,(req,res)=>{
+ const id=Number(req.params.id),decision=String(req.body?.decision||'').trim(),reason=String(req.body?.reason||'').trim().slice(0,500);
+ if(!Number.isSafeInteger(id)||id<1||!['approve','reject'].includes(decision))return res.status(400).json({error:'invalid_payment_decision'});
+ const order=db.prepare('SELECT * FROM shamcash_payment_orders WHERE id=?').get(id);
+ if(!order)return res.status(404).json({error:'payment_order_not_found'});
+ if(order.status!=='submitted'||!order.transaction_id)return res.status(409).json({error:'payment_not_submitted'});
+ if(decision==='reject'){const rejected=db.prepare("UPDATE shamcash_payment_orders SET status='rejected',rejection_reason=?,reviewed_at=?,reviewed_by=? WHERE id=? AND status='submitted'").run(reason||'لم تتم مطابقة التحويل',now(),Number(req.adminRow.user_id),id);if(rejected.changes!==1)return res.status(409).json({error:'payment_already_reviewed'});audit(req.adminRow.user_id,order.user_id,'shamcash_payment_rejected',order.role,JSON.stringify({order_id:id,transaction_id:order.transaction_id,reason}));return res.json({ok:true,status:'rejected'});}
+ const user=db.prepare('SELECT id,name,wethaq_id FROM users WHERE id=?').get(Number(order.user_id));if(!user)return res.status(404).json({error:'user_not_found'});
+ const existing=db.prepare('SELECT * FROM admin_roles WHERE user_id=?').get(Number(order.user_id));
+ const existingValid=existing&&Number(existing.active)===1&&(!existing.subscription_expires_at||new Date(existing.subscription_expires_at)>new Date());
+ if(existingValid&&existing.role!==order.role)return res.status(409).json({error:'another_active_role_exists',role:existing.role});
+ const policy=ADMIN_POLICY[order.role];if(!policy||order.role==='founder')return res.status(400).json({error:'invalid_subscription_role'});
+ if(!existingValid&&policy.capacity!==null){const count=db.prepare("SELECT COUNT(*) n FROM admin_roles WHERE role=? AND active=1 AND (subscription_expires_at IS NULL OR subscription_expires_at>?)").get(order.role,now()).n;if(Number(count)>=Number(policy.capacity))return res.status(409).json({error:'role_capacity_reached',capacity:policy.capacity});}
+ const nowDate=new Date(),currentExpiry=existingValid&&existing.subscription_expires_at?new Date(existing.subscription_expires_at):nowDate;
+ const expires=new Date(Math.max(nowDate.getTime(),currentExpiry.getTime())+365*24*60*60*1000).toISOString();
+ const newAssignment=!existingValid,code=newAssignment?newAdminCode():null,codeVersion=newAssignment?Number(existing?.code_version||0)+1:Number(existing.code_version||1),codeHash=code?hashAdminCode(code):existing.code_hash,appointedAt=now();
+ const activate=db.transaction(()=>{
+  const approved=db.prepare("UPDATE shamcash_payment_orders SET status='paid',reviewed_at=?,reviewed_by=?,claim_code=? WHERE id=? AND status='submitted'").run(appointedAt,Number(req.adminRow.user_id),code,id);
+  if(approved.changes!==1)throw new Error('payment_already_reviewed');
+  if(existing)db.prepare('UPDATE admin_roles SET role=?,code_hash=?,subscription_expires_at=?,appointed_by=?,appointed_by_role=?,appointed_at=?,active=1,code_version=? WHERE user_id=?').run(order.role,codeHash,expires,Number(req.adminRow.user_id),'founder',appointedAt,codeVersion,Number(order.user_id));
+  else db.prepare('INSERT INTO admin_roles(user_id,role,code_hash,subscription_expires_at,appointed_by,appointed_by_role,appointed_at,active,code_version) VALUES(?,?,?,?,?,?,?,?,?)').run(Number(order.user_id),order.role,codeHash,expires,Number(req.adminRow.user_id),'founder',appointedAt,1,codeVersion);
+  db.prepare('INSERT INTO user_action_notifications(target_user_id,actor_user_id,action_type,title,body) VALUES(?,?,?,?,?)').run(Number(order.user_id),Number(req.adminRow.user_id),'shamcash_payment_approved','تم تفعيل الاشتراك','تم اعتماد دفعتك عبر شام كاش وتفعيل منصب '+(policy.label||order.role)+' لمدة سنة.');
+  audit(req.adminRow.user_id,order.user_id,'shamcash_payment_approved',order.role,JSON.stringify({order_id:id,transaction_id:order.transaction_id,amount_syp:order.amount_syp,expires_at:expires}));
+ });
+ try{activate();}catch(e){return res.status(409).json({error:'payment_activation_failed',detail:String(e?.message||e)});}
+ if(newAssignment)recordAssignHistory(Number(order.user_id),order.role,Number(req.adminRow.user_id),'founder',appointedAt,expires,codeVersion);
+ return res.json({ok:true,status:'paid',role:order.role,subscriptionExpiresAt:expires,claimCodeReady:Boolean(code)});
+});
+
 // إرسال الإجراءات كإشعارات خارجية بمجرد توفر اتصال الجهاز.
 let __wethaqFixInterval=null;
 const __deliverWethaqActions=()=>{
@@ -185,7 +305,7 @@ const __deliverWethaqActions=()=>{
     for(const a of rows){
       if(!isOnline(a.target_user_id))continue;
       pushUser(a.target_user_id,{event:'action',action:{id:a.id,action_type:a.action_type,title:a.title,body:a.body,created_at:a.created_at,actor_name:a.actor_name||'',actor_wethaq_id:a.actor_wethaq_id||'',target_name:a.target_name,target_wethaq_id:a.target_wethaq_id}});
-      db.prepare('UPDATE user_action_notifications SET delivered_at=? WHERE id=?').run(now(),a.id);
+      // Client acknowledges only after it has materialized the notification.
     }
   }catch(e){console.error('wethaq action delivery failed',e.message)}
 };

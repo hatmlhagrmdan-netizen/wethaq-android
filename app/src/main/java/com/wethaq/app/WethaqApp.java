@@ -56,10 +56,12 @@ public final class WethaqApp extends Application implements Application.Activity
     private synchronized void preserveAndRestoreContacts(){
         try{
             String key=contactsKey();
-            String current=prefs.getString(key,"");
-            String saved=backup.getString(key,"[]");
-            if(current!=null&&!current.isEmpty()&&!"[]".equals(current))backup.edit().putString(key,current).apply();
-            else if(saved!=null&&!saved.isEmpty()&&!"[]".equals(saved)){
+            boolean hasCurrent=prefs.contains(key);
+            String current=hasCurrent?prefs.getString(key,"[]"):"[]";
+            String saved=backup.getString(key,null);
+            if(hasCurrent){
+                backup.edit().putString(key,current==null?"[]":current).apply();
+            }else if(saved!=null&&!saved.isEmpty()){
                 restoring=true;
                 prefs.edit().putString(key,saved).apply();
                 restoring=false;

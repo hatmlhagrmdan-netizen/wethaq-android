@@ -101,6 +101,7 @@ jobs:
           export DB_PATH="$RUNNER_TEMP/wethaq-validation.sqlite"
           export JWT_SECRET="$(openssl rand -hex 32)"
           export OWNER_WETHAQ_ID='Hatem_Hussin_Al_Haj_Ramadan1995'
+          export WETHAQ_SHAM_CASH_ADDRESS='0123456789abcdef0123456789abcdef'
           rm -f "$DB_PATH" "$RUNNER_TEMP/wethaq-validation.log"
           npm start > "$RUNNER_TEMP/wethaq-validation.log" 2>&1 &
           pid=$!
@@ -269,7 +270,7 @@ jobs:
           npm install --no-audit --no-fund
           DB_FILE="$RUNNER_TEMP/wethaq-production-smoke.db"
           LOG_FILE="$RUNNER_TEMP/wethaq-production-backend.log"
-          PORT=3100 DB_PATH="$DB_FILE" JWT_SECRET="$(openssl rand -hex 32)" OWNER_WETHAQ_ID='Hatem_Hussin_Al_Haj_Ramadan1995' npm start > "$LOG_FILE" 2>&1 &
+          PORT=3100 DB_PATH="$DB_FILE" JWT_SECRET="$(openssl rand -hex 32)" OWNER_WETHAQ_ID='Hatem_Hussin_Al_Haj_Ramadan1995' WETHAQ_SHAM_CASH_ADDRESS='0123456789abcdef0123456789abcdef' npm start > "$LOG_FILE" 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           for i in {1..60}; do
