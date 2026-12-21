@@ -180,7 +180,7 @@ public final class WethaqUi{
                 Bitmap bm=BitmapFactory.decodeByteArray(raw,0,raw.length);
                 if(bm!=null){AVATAR_CACHE.put(id,bm);consumer.accept(new CircularBitmapDrawable(bm));}
             }catch(Exception ignored){}
-        }).start();
+        });
     }
 
     public static String contactIdForName(android.content.Context c,String name){
